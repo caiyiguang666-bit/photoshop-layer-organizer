@@ -436,7 +436,7 @@ function createPhotoshopHost(photoshop, scriptContext) {
     ...(action ? { selectionBounds, selectLayers, locateGroup } : {}) };
 }
 
-function mountOrganizer(root, host) {
+function mountOrganizer(root, host, selectionChanged) {
   const part = name => root.querySelector(`[data-part="${name}"]`);
   const canvas = part('canvas');
   const summary = part('summary');
@@ -549,6 +549,7 @@ function mountOrganizer(root, host) {
           group.name = result.name;
           label.textContent = group.name;
           locate.setAttribute('aria-label', `定位组 ${group.name}`);
+          selectionChanged();
           say(result.expanded ? `已选中并展开「${result.name}」。` : `已在 Photoshop 图层面板选中「${result.name}」。`);
         } catch (error) { say(error.message || String(error), true); }
         finally {
@@ -653,6 +654,7 @@ function mountOrganizer(root, host) {
     } finally {
       busy = false;
       render();
+      selectionChanged();
     }
   }
 
@@ -667,6 +669,7 @@ function mountOrganizer(root, host) {
       refreshActions();
       try {
         const count = await host.selectLayers(snapshot.id, frameHits, frame);
+        selectionChanged();
         say(`已在图层面板选中 ${count} 层。`);
       } catch (error) {
         say(error.message || String(error), true);
@@ -689,6 +692,7 @@ function mountOrganizer(root, host) {
       frame = null;
       frameHits = [];
       summary.textContent = createdGroups.length ? `刚创建的 ${createdGroups.length} 个组` : '整理完成';
+      selectionChanged();
       say(message);
     } catch (error) {
       say(error.message || String(error), true);
@@ -697,7 +701,21 @@ function mountOrganizer(root, host) {
       render();
     }
   });
-  return { scan };
+  function updateNames(docId, rows) {
+    if (snapshot?.id !== docId) return;
+    const names = new Map(rows.map(row => [row.id, row.nextName]));
+    for (const { layers } of snapshot.containers) {
+      for (const layer of layers) {
+        if (names.has(layer.id)) layer.name = names.get(layer.id);
+      }
+    }
+    for (const group of createdGroups) {
+      if (names.has(group.id)) group.name = names.get(group.id);
+    }
+    render();
+  }
+
+  return { scan, updateNames };
 }
 
 const resourceTypes = [
@@ -729,14 +747,16 @@ function standardNames(count, fields) {
 }
 
 
-function mountNaming(root, host) {
+function mountNaming(root, host, namesChanged) {
   const part = key => root.querySelector(`[data-naming="${key}"]`);
   const separatorChoices = [['_', '_ 下划线'], ['-', '- 短横线'], ['.', '. 点号'], ['', '无分隔符']];
   const freeNames = new Map();
   const fields = { separator: '_', type: 'icon' };
+  const toggle = part('toggle');
   let selection;
   let mode = 'standard';
   let busy = false;
+  let expanded = false;
 
   function element(tag, className, text) {
     const item = document.createElement(tag);
@@ -815,14 +835,29 @@ function mountNaming(root, host) {
     });
   }
 
-  function loadSelection() {
+  function loadSelection(preserveDraft = false) {
     if (busy) return;
     try {
-      selection = host.renameSelection();
+      const fresh = host.renameSelection();
+      const previousLayers = selection?.layers || [];
+      const nextLayers = fresh?.layers || [];
+      if (preserveDraft && selection !== undefined && fresh?.docId === selection?.docId &&
+          previousLayers.length === nextLayers.length &&
+          previousLayers.every((layer, index) => layer.id === nextLayers[index].id && layer.name === nextLayers[index].name)) return;
+      selection = fresh;
       freeNames.clear();
       say(selection?.layers.length ? '按图层面板从上到下预览。' : '先在 Photoshop 的图层面板中选中要改名的图层。');
       render();
-    } catch (error) { say(error.message, true); }
+    } catch (error) {
+      selection = undefined;
+      freeNames.clear();
+      say(error.message, true);
+      render();
+    }
+  }
+
+  function refreshSelection() {
+    if (expanded) loadSelection(true);
   }
 
   function switchMode(next) {
@@ -839,21 +874,15 @@ function mountNaming(root, host) {
   dropdown(part('separator'), separatorChoices, 'separator');
   dropdown(part('kind'), resourceTypes.map(([type, label]) => [type, `${type} · ${label}`]), 'type');
   for (const key of ['prefix', 'code']) part(key).addEventListener('input', () => { say('应用前可检查名称预览。'); render(); });
-  part('reload').addEventListener('click', loadSelection);
+  part('reload').addEventListener('click', () => loadSelection());
   part('standard').addEventListener('click', () => switchMode('standard'));
   part('free').addEventListener('click', () => switchMode('free'));
-  part('open').addEventListener('click', () => {
-    part('page').style.display = 'block';
-    part('organize-page').style.display = 'none';
-    part('open').className = 'chosen';
-    part('organize').className = '';
-    if (selection === undefined) loadSelection();
-  });
-  part('organize').addEventListener('click', () => {
-    part('page').style.display = 'none';
-    part('organize-page').style.display = 'block';
-    part('open').className = '';
-    part('organize').className = 'chosen';
+  toggle.addEventListener('click', () => {
+    expanded = !expanded;
+    toggle.setAttribute('aria-expanded', String(expanded));
+    part('content').style.display = expanded ? 'block' : 'none';
+    part('indicator').textContent = expanded ? '收起' : '展开';
+    refreshSelection();
   });
   part('apply').addEventListener('click', async () => {
     if (busy || !selection) return;
@@ -861,7 +890,9 @@ function mountNaming(root, host) {
     part('apply').disabled = true;
     part('reload').disabled = true;
     try {
-      const result = await host.renameLayers(selection, rowsForCurrentMode(), mode === 'standard');
+      const rows = rowsForCurrentMode();
+      const result = await host.renameLayers(selection, rows, mode === 'standard');
+      if (result) namesChanged(selection.docId, rows);
       loadUpdated(result);
     } catch (error) { say(error.message, true); }
     finally { busy = false; part('reload').disabled = false; render(); }
@@ -872,6 +903,8 @@ function mountNaming(root, host) {
     freeNames.clear();
     say(`已修改 ${result} 个名称。可用 Ctrl+Z 撤销整批命名。`);
   }
+
+  return { refreshSelection };
 }
 
 const { entrypoints } = require('uxp');
@@ -881,8 +914,8 @@ entrypoints.setup({ panels: { layerOrganizer: {
     const root = document.getElementById('organizer-root');
     if (!root || root === mountedRoot) return;
     const host = createPhotoshopHost(require('photoshop'));
-    const organizer = mountOrganizer(root, host);
-    mountNaming(root, host);
+    const organizer = mountOrganizer(root, host, () => naming.refreshSelection());
+    const naming = mountNaming(root, host, organizer.updateNames);
     mountedRoot = root;
     organizer.scan(false);
   }
