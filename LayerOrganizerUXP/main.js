@@ -218,20 +218,49 @@ function createPhotoshopHost(photoshop, scriptContext) {
     return decode(result?.selection);
   }
 
+  function selectCommand(id, add = false) {
+    return { _obj: 'select', _target: [{ _ref: 'layer', _id: id }], makeVisible: false,
+      ...(add ? { selectionModifier: { _enum: 'selectionModifierType', _value: 'addToSelection' } } : {}),
+      _options: { dialogOptions: 'dontDisplay' } };
+  }
+
   async function selectLayers(docId, layers, frame) {
     async function select() {
       const doc = current();
       if (!doc || doc.id !== docId) throw new Error('当前文档已切换，请重新扫描。');
       const ids = new Set(makeFramePlan(snapshot(doc), frame).hits.map(layer => layer.id));
       if (layers.some(layer => !ids.has(layer.id))) throw new Error('框内图层已变化，请重新扫描框选。');
-      const commands = layers.map((layer, index) => ({ _obj: 'select', _target: [{ _ref: 'layer', _id: layer.id }],
-        makeVisible: false, ...(index ? { selectionModifier: { _enum: 'selectionModifierType', _value: 'addToSelection' } } : {}),
-        _options: { dialogOptions: 'dontDisplay' } }));
+      const commands = layers.map((layer, index) => selectCommand(layer.id, index > 0));
       const results = await action.batchPlay(commands, {});
       if (results.some(result => result._obj === 'error')) throw new Error('Photoshop 未能选中所有图层，请重新扫描。');
       return commands.length;
     }
     return scriptContext ? select() : core.executeAsModal(select, { commandName: '选中框内图层' });
+  }
+
+  async function locateGroup(docId, groupId) {
+    async function locate() {
+      const doc = current();
+      if (!doc || doc.id !== docId) throw new Error('请切回刚刚建组的 Photoshop 文档。');
+      const group = indexLive(doc).get(groupId);
+      if (!group || group.kind !== LayerKind.GROUP) throw new Error('找不到这个组，可能已撤销、删除或合并。');
+
+      const ids = [group.id];
+      for (let parent = group.parent; parent?.kind === LayerKind.GROUP; parent = parent.parent) ids.unshift(parent.id);
+      let expanded = false;
+      try {
+        const results = await action.batchPlay(ids.map(id => ({ _obj: 'set',
+          _target: { _ref: [{ _property: 'layerSectionExpanded' }, { _ref: 'layer', _id: id }] },
+          to: true, _options: { dialogOptions: 'dontDisplay' } })), { continueOnError: true });
+        expanded = results.length === ids.length && results.every(result => result._obj !== 'error');
+      } catch (_) { /* The folder can still be selected if expansion is unavailable. */ }
+      const [result] = await action.batchPlay([selectCommand(group.id)], {});
+      if (result?._obj === 'error' || !Array.from(doc.activeLayers).some(layer => layer.id === group.id)) {
+        throw new Error('Photoshop 未能在图层面板选中这个组。');
+      }
+      return { name: group.name, expanded };
+    }
+    return scriptContext ? locate() : core.executeAsModal(locate, { commandName: '定位新组' });
   }
 
   async function pixels(doc, limit, alpha) {
@@ -363,6 +392,7 @@ function createPhotoshopHost(photoshop, scriptContext) {
         try { before = await signature(doc); } catch (error) { console.warn('Composite check unavailable', error); }
       }
       const history = await context.hostControl.suspendHistory({ documentID: docId, name: historyName });
+      const createdGroups = [];
       try {
         const live = indexLive(doc);
         for (const plan of plans) {
@@ -383,6 +413,7 @@ function createPhotoshopHost(photoshop, scriptContext) {
             throw new Error('Photoshop 返回的堆叠顺序有变化，已回退。');
           }
           group.name = uniqueName(plan.name, updated, group);
+          createdGroups.push({ id: group.id, name: group.name });
         }
         if (before) {
           const after = await signature(doc);
@@ -395,14 +426,14 @@ function createPhotoshopHost(photoshop, scriptContext) {
         await context.hostControl.resumeHistory(history, false);
         throw error;
       }
-      return { count: plans.length, verified: Boolean(before) };
+      return { count: createdGroups.length, groups: createdGroups, verified: Boolean(before) };
     }
 
     return scriptContext ? mutate(scriptContext) : core.executeAsModal(mutate, { commandName: historyName });
   }
 
   return { current, snapshot, preview, commit, renameSelection, renameLayers,
-    ...(action ? { selectionBounds, selectLayers } : {}) };
+    ...(action ? { selectionBounds, selectLayers, locateGroup } : {}) };
 }
 
 function mountOrganizer(root, host) {
@@ -421,6 +452,7 @@ function mountOrganizer(root, host) {
   let plans = [];
   let frame = null;
   let frameHits = [];
+  let createdGroups = [];
   let active = -1;
   let busy = false;
 
@@ -469,6 +501,8 @@ function mountOrganizer(root, host) {
   }
 
   function drawPreview() {
+    part('preview').style.display = createdGroups.length ? 'none' : 'flex';
+    if (createdGroups.length) return;
     canvas.innerHTML = '';
     canvas.style.display = snapshot ? 'block' : 'none';
     if (!snapshot) return;
@@ -501,6 +535,32 @@ function mountOrganizer(root, host) {
     groups.innerHTML = '';
     refreshActions();
     drawPreview();
+    for (const group of createdGroups) {
+      const card = make('div', 'candidate row created-group');
+      const label = make('span', 'group-label', group.name);
+      card.appendChild(label);
+      const locate = button('locate', '定位新组', async () => {
+        if (busy) return;
+        busy = true;
+        locate.disabled = true;
+        refreshActions();
+        try {
+          const result = await host.locateGroup(snapshot.id, group.id);
+          group.name = result.name;
+          label.textContent = group.name;
+          locate.setAttribute('aria-label', `定位组 ${group.name}`);
+          say(result.expanded ? `已选中并展开「${result.name}」。` : `已在 Photoshop 图层面板选中「${result.name}」。`);
+        } catch (error) { say(error.message || String(error), true); }
+        finally {
+          busy = false;
+          locate.disabled = false;
+          refreshActions();
+        }
+      });
+      locate.setAttribute('aria-label', `定位组 ${group.name}`);
+      card.appendChild(locate);
+      groups.appendChild(card);
+    }
     plans.forEach((plan, index) => {
       const card = make('div', index === active ? 'candidate active' : 'candidate');
       const row = make('div', 'row');
@@ -541,6 +601,7 @@ function mountOrganizer(root, host) {
     if (busy) return;
     busy = true;
     plans = [];
+    createdGroups = [];
     frame = null;
     frameHits = [];
     picture = null;
@@ -624,9 +685,10 @@ function mountOrganizer(root, host) {
       const result = await host.commit(snapshot.id, plans.filter(plan => plan.included));
       const message = `已整理 ${result.count} 组。${result.verified ? '合成预览一致。' : '已核对堆叠顺序。'}按 Ctrl+Z 可撤销。`;
       plans = [];
+      createdGroups = host.locateGroup ? result.groups || [] : [];
       frame = null;
       frameHits = [];
-      summary.textContent = '整理完成';
+      summary.textContent = createdGroups.length ? `刚创建的 ${createdGroups.length} 个组` : '整理完成';
       say(message);
     } catch (error) {
       say(error.message || String(error), true);

@@ -22,6 +22,8 @@ body { margin: 0; padding: 0; overflow-y: auto; background: #202225; }
 .row .include.included { color: #8df1da; }
 .row .details { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 6px; text-align: left; border: 0; }
 .row .qty { margin-left: 7px; margin-right: 4px; color: #b9bfc1; font-size: 11px; }
+.created-group .group-label { flex: 1; min-width: 0; margin: 0 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.created-group .locate { flex-shrink: 0; }
 .expanded { padding: 2px 8px 8px; }
 .expanded label { color: #c7ccce; font-size: 11px; margin-right: 8px; }
 .expanded input { color: #f2f3f3; background: #1d2022; border: 1px solid #595e62; border-radius: 4px; padding: 4px; font-size: 12px; width: 67%; }
