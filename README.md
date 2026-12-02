@@ -4,7 +4,7 @@
 
 ## 选择版本
 
-- **Photoshop 2018–2023**：使用 [v0.9.0 CEP 扩展](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/releases/tag/v0.9.0)。在「窗口 → 扩展功能 → 整理图层」打开。见 [CEP 安装和使用说明](LayerOrganizerCEP/README-CEP.md)。
+- **Photoshop 2018–2023 兼容测试**　[v0.9.1 Windows 安装包](packages/Photoshop-Layer-Organizer-v0.9.1-CEP-2018-2023-Windows.zip) 支持默认全选、逐层筛选和空白像素层删除确认。2018 的扩展菜单入口仍待本机确认。见 [CEP 安装和使用说明](LayerOrganizerCEP/README-CEP.md)。
 - **Photoshop 2023（24.5 起）**：可使用 [v0.7.0 UXP 停靠面板](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/releases/tag/v0.7.0)。按下方的 UXP 安装步骤操作。
 
 ## 安装 UXP 面板

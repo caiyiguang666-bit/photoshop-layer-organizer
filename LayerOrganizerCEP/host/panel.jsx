@@ -1,17 +1,15 @@
 #target photoshop
 
-var LayerOrganizerPanel = (function () {
+$.global.LayerOrganizerPanel = (function () {
+    // The release builder inlines the shared JSX here so CEP needs one file at startup.
+    var LayerOrganizerCompatTest = true;
+    #include "../../LayerOrganizerJSX/LayerOrganizer-2018-2023.jsx"
+    var core = LayerOrganizerCompat;
     var scanState = null;
     var renameState = null;
+    var pickerState = null;
+    var emptyState = null;
     var nextToken = 0;
-    var oldFlag = $.global.LayerOrganizerCompatTest;
-    $.global.LayerOrganizerCompatTest = true;
-    try {
-        $.evalFile(File(File($.fileName).parent.fsName + "/core.jsx"));
-    } finally {
-        $.global.LayerOrganizerCompatTest = oldFlag;
-    }
-    var core = LayerOrganizerCompat;
 
     function json(value) {
         if (value === null) return "null";
@@ -46,8 +44,14 @@ var LayerOrganizerPanel = (function () {
     function namesFor(doc) {
         var rows = core.names(doc), result = [];
         renameState = {token:++nextToken, docId:doc.id, rows:rows};
-        for (var i = 0; i < rows.length; i++) result.push({id:rows[i].id, name:rows[i].old});
+        for (var i = 0; i < rows.length; i++) result.push({id:rows[i].id, name:rows[i].old,group:rows[i].layer.typename === "LayerSet"});
         return {token:renameState.token, docName:doc.name, rows:result};
+    }
+    function reviewEmpty(doc, ids) {
+        var matches = core.emptyLayers(doc, ids), rows = [];
+        for (var i = 0; i < matches.length; i++) rows.push({id:matches[i].id,path:matches[i].path});
+        emptyState = {token:++nextToken,docId:doc.id,rows:rows};
+        return {token:emptyState.token,rows:rows};
     }
     function scanView(doc) {
         var output = [];
@@ -78,30 +82,74 @@ var LayerOrganizerPanel = (function () {
         hello:function () {
             return {docName:app.documents.length ? app.activeDocument.name : "", types:core.resourceTypes};
         },
+        layers:function () {
+            var doc = active(), rows = core.choices(doc);
+            pickerState = {token:++nextToken,docId:doc.id,rows:rows};
+            return {token:pickerState.token,docName:doc.name,rows:rows};
+        },
+        folderLock:function (args) {
+            var context = args[0] === "picker" ? pickerState : args[0] === "names" ? renameState : scanState;
+            var doc = checked(context,args[1]), id = Number(args[2]), locked = args[3] === "1";
+            var source = args[0] === "groups" ? context.created : context.rows, found = false;
+            if (source) for (var i = 0; i < source.length; i++) if (source[i].id === id) found = true;
+            if (!found || (args[3] !== "0" && args[3] !== "1")) throw new Error("文件夹列表已变化，请重新读取。");
+            core.setFolderLock(doc,id,locked);
+            emptyState = null;
+            if (scanState && scanState.docId === doc.id && scanState.created) {
+                for (i = 0; i < scanState.created.length; i++) if (scanState.created[i].id === id) scanState.created[i].locked = locked;
+            } else scanState = null;
+            return {picker:args[0] === "picker" ? commands.layers() : null,naming:namesFor(doc),grouping:scanState ? scanView(doc) : null};
+        },
+        pick:function (args) {
+            var doc = checked(pickerState, args[0]), ids = [], requested = {};
+            for (var i = 1; i < args.length; i++) requested["$" + args[i]] = true;
+            for (i = 0; i < pickerState.rows.length; i++) {
+                var id = pickerState.rows[i].id;
+                if (requested["$" + id]) ids.push(id);
+            }
+            if (ids.length !== args.length - 1) throw new Error("图层列表已变化，请重新打开多选图层。");
+            var count = core.selectChecked(doc, ids);
+            scanState = null;
+            pickerState = null;
+            return {count:count,naming:namesFor(doc),empty:reviewEmpty(doc, ids)};
+        },
+        deleteEmpty:function (args) {
+            var doc = checked(emptyState,args[0]), accepted = [], chosen = {};
+            for (var i = 1; i < args.length; i++) chosen["$" + args[i]] = true;
+            for (i = 0; i < emptyState.rows.length; i++) if (chosen["$" + emptyState.rows[i].id]) accepted.push(emptyState.rows[i]);
+            if (accepted.length !== args.length - 1) throw new Error("空白图层名单已变化，请重新扫描。");
+            var count = core.deleteEmpty(doc, accepted);
+            emptyState = pickerState = scanState = null;
+            return {count:count,naming:namesFor(doc)};
+        },
         scan:function (args) {
             var mode = args[0], doc = active();
             if (mode !== "all" && mode !== "selected" && mode !== "frame") throw new Error("未知的扫描范围。");
             scanState = null;
             var found = core.scan(doc, mode);
             scanState = {token:++nextToken,docId:doc.id,plans:found.plans,hits:found.hits.slice(0),created:null};
-            return scanView(doc);
+            var view = scanView(doc);
+            emptyState = null;
+            if (mode !== "frame") view.empty = reviewEmpty(doc, mode === "selected" ? core.selectedIds(doc) : null);
+            return view;
         },
         selectFrame:function (args) {
             var doc = checked(scanState, args[0]), hits = scanState.hits;
             if (!hits.length) throw new Error("请先扫描矩形选区。");
             var fresh = core.scan(doc, "frame").hits;
             if (fresh.join(",") !== hits.join(",")) throw new Error("框内图层已变化，请重新扫描。");
-            core.select(hits);
+            core.selectChecked(doc, hits);
             return namesFor(doc);
         },
         group:function (args) {
             var doc = checked(scanState, args[0]), chosen = [], indexes = {};
-            if (scanState.created || args.length < 3 || args.length % 2 !== 1) throw new Error("请先选中建议分组。");
-            for (var i = 1; i < args.length; i += 2) {
+            var withLocks = args[1] === "withLocks", first = withLocks ? 2 : 1, stride = withLocks ? 3 : 2;
+            if (scanState.created || args.length <= first || (args.length - first) % stride) throw new Error("请先选中建议分组。");
+            for (var i = first; i < args.length; i += stride) {
                 var index = Number(args[i]), item = scanState.plans[index];
                 if (!item || indexes[index]) throw new Error("建议分组无效，请重新扫描。");
                 indexes[index] = true;
-                chosen.push({parent:item.parent,members:item.members,name:args[i+1]});
+                chosen.push({parent:item.parent,members:item.members,name:args[i+1],lock:withLocks && args[i+2] === "1"});
             }
             scanState.created = core.group(doc, chosen);
             scanState.hits = [];
@@ -111,7 +159,7 @@ var LayerOrganizerPanel = (function () {
             var doc = checked(scanState, args[0]), created = scanState.created || [], id = Number(args[1]);
             for (var i = 0; i < created.length; i++) {
                 if (created[i].id !== id) continue;
-                core.select([id]);
+                core.selectChecked(doc,[id]);
                 if (doc.activeLayer.id !== id || doc.activeLayer.typename !== "LayerSet") throw new Error("Photoshop 未选中这一图层组。");
                 expand(id);
                 return namesFor(doc);
@@ -142,6 +190,7 @@ var LayerOrganizerPanel = (function () {
         }
     };
     return {
+        version:"0.9.1",
         request:function (command, payload) {
             try {
                 if (!Object.prototype.hasOwnProperty.call(commands, command)) throw new Error("未知的操作。");

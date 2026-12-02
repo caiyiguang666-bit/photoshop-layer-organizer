@@ -79,6 +79,13 @@ var LayerOrganizerCompat = (function () {
         return kind === LayerKind.NORMAL || kind === LayerKind.TEXT || kind === LayerKind.SMARTOBJECT ||
             kind === LayerKind.SOLIDFILL || kind === LayerKind.GRADIENTFILL || kind === LayerKind.PATTERNFILL;
     }
+    function lockedFolder(layer) {
+        while (layer && layer.typename !== "Document") {
+            if (layer.typename === "LayerSet" && layer.allLocked) return true;
+            layer = layer.parent;
+        }
+        return false;
+    }
     function isClipped(layer) {
         if (layer.typename === "ArtLayer") return Boolean(layer.grouped);
         var prop = sid("group"), ref = new ActionReference();
@@ -200,6 +207,7 @@ var LayerOrganizerCompat = (function () {
             var result = [];
             for (var i = 0; i < plans.length; i++) {
                 var plan = plans[i], parent = plan.parent, oldOrder = idsOf(parent.layers);
+                if (lockedFolder(parent)) throw new Error("所属文件夹已锁定，请重新扫描。");
                 var ids = [], labels = {};
                 for (var k = 0; k < plan.members.length; k++) ids.push(plan.members[k].id);
                 var start = -1;
@@ -226,7 +234,11 @@ var LayerOrganizerCompat = (function () {
                 var next = base, suffix = 2;
                 while (labels[key(next)]) next = base + " " + suffix++;
                 created.name = next;
-                result.push({id:idOf(created),name:created.name});
+                if (plan.lock) {
+                    created.allLocked = true;
+                    if (!created.allLocked) throw new Error("Photoshop 未能锁定新组，已撤回建组。");
+                }
+                result.push({id:idOf(created),name:created.name,locked:!!created.allLocked});
             }
             return result;
         });
@@ -243,12 +255,128 @@ var LayerOrganizerCompat = (function () {
         walk(doc);
         return rows;
     }
+    function layerChoices(doc) {
+        var layers = indexLayers(doc), parents = {}, rows = [];
+        for (var i = 0; i < layers.length; i++) {
+            var layer = layers[i], id = idOf(layer), parent = layer.parent;
+            var ancestor = parent.typename === "LayerSet" ? parents[key(idOf(parent))] : null;
+            var group = layer.typename === "LayerSet";
+            var row = {id:id,name:layer.name,depth:ancestor ? ancestor.depth + 1 : 0,group:group,
+                locked:group && !!layer.allLocked,inherited:!!(ancestor && (ancestor.locked || ancestor.inherited))};
+            if (group) parents[key(id)] = row;
+            rows.push(row);
+        }
+        return rows;
+    }
+    function setFolderLock(doc, id, locked) {
+        var layers = indexLayers(doc);
+        for (var i = 0; i < layers.length; i++) {
+            var layer = layers[i];
+            if (idOf(layer) !== id || layer.typename !== "LayerSet") continue;
+            if (lockedFolder(layer.parent)) throw new Error("请先解锁上级文件夹。");
+            if (!!layer.allLocked === locked) return;
+            return atomic(doc, locked ? "锁定文件夹" : "解锁文件夹", function () {
+                layer.allLocked = locked;
+                if (!!layer.allLocked !== locked) throw new Error("Photoshop 未接受文件夹锁定状态。");
+            });
+        }
+        throw new Error("文件夹已变化，请重新读取。");
+    }
+    function selectChecked(doc, ids) {
+        if (!ids.length) throw new Error("请先勾选图层。");
+        var allowed = {}, choices = layerChoices(doc);
+        for (var j = 0; j < choices.length; j++) if (!choices[j].locked && !choices[j].inherited) allowed[key(choices[j].id)] = true;
+        for (j = 0; j < ids.length; j++) if (!allowed[key(ids[j])]) throw new Error("图层已移除或位于锁定文件夹中，请重新读取。");
+        var previous = selectedIds(doc), active = idOf(doc.activeLayer);
+        try {
+            selectIds(ids);
+            if (!same(selectedIds(doc).sort(), ids.slice(0).sort())) throw new Error("Photoshop 未选中全部勾选图层。");
+        } catch (error) {
+            var restore = [];
+            for (var i = 0; i < previous.length; i++) if (previous[i] !== active) restore.push(previous[i]);
+            restore.push(active);
+            selectIds(restore);
+            throw error;
+        }
+        return ids.length;
+    }
+    function emptyPixels(layer) {
+        try {
+            if (!isMovable(layer) || layer.kind !== LayerKind.NORMAL) return false;
+            var ref = new ActionReference();
+            ref.putIdentifier(sid("layer"), idOf(layer));
+            var d = executeActionGet(ref);
+            var masks = ["hasUserMask","hasVectorMask","hasFilterMask"];
+            for (var i = 0; i < masks.length; i++) {
+                var prop = sid(masks[i]);
+                if (d.hasKey(prop) && d.getBoolean(prop)) return false;
+            }
+            if (d.hasKey(sid("layerEffects")) || d.hasKey(sid("smartObject"))) return false;
+            var rects = ["bounds","boundsNoEffects","boundsNoMask"];
+            for (i = 0; i < rects.length; i++) {
+                prop = sid(rects[i]);
+                if (i && !d.hasKey(prop)) continue;
+                var b = d.getObjectValue(prop);
+                if (b.getUnitDoubleValue(sid("left")) !== b.getUnitDoubleValue(sid("right")) ||
+                    b.getUnitDoubleValue(sid("top")) !== b.getUnitDoubleValue(sid("bottom"))) return false;
+            }
+            return true;
+        } catch (unsupported) { return false; }
+    }
+    function emptyLayers(doc, ids) {
+        var rows = [], scope = {};
+        if (ids) for (var i = 0; i < ids.length; i++) scope[key(ids[i])] = true;
+        function walk(parent, path) {
+            var aboveClipped = false;
+            for (var j = 0; j < parent.layers.length; j++) {
+                var layer = parent.layers[j], clipped = isClipped(layer), id = idOf(layer);
+                var protectedByClip = aboveClipped || clipped;
+                aboveClipped = clipped;
+                if (!layer.visible || layer.allLocked || protectedByClip) continue;
+                if (layer.typename === "LayerSet") walk(layer, path + layer.name + " / ");
+                else if ((!ids || scope[key(id)]) && emptyPixels(layer))
+                    rows.push({id:id,name:layer.name,path:path + layer.name,layer:layer});
+            }
+        }
+        walk(doc, "");
+        return rows;
+    }
+    function deleteEmpty(doc, accepted) {
+        if (!accepted.length) throw new Error("请先勾选要删除的空白图层。");
+        var ids = [], expected = {};
+        for (var i = 0; i < accepted.length; i++) {
+            ids.push(accepted[i].id);
+            expected[key(accepted[i].id)] = accepted[i].path;
+        }
+        var fresh = emptyLayers(doc, ids), top = 0;
+        if (fresh.length !== accepted.length) throw new Error("候选图层已有内容或状态已变化，请重新检查。");
+        for (i = 0; i < fresh.length; i++) {
+            if (fresh[i].path !== expected[key(fresh[i].id)]) throw new Error("候选图层已改名或移动，请重新检查。");
+            if (fresh[i].layer.parent.typename === "Document") top++;
+        }
+        if (top >= doc.layers.length) throw new Error("请至少保留一个顶层图层。");
+        var original = selectedIds(doc), survivors = [], remaining = [], before = indexLayers(doc);
+        for (i = 0; i < original.length; i++) if (!expected[key(original[i])]) survivors.push(original[i]);
+        for (i = 0; i < before.length; i++) if (!expected[key(idOf(before[i]))]) remaining.push(idOf(before[i]));
+        return atomic(doc, "删除空白图层", function () {
+            for (var n = 0; n < fresh.length; n++) {
+                selectIds([fresh[n].id]);
+                var desc = new ActionDescriptor(), ref = new ActionReference();
+                ref.putIdentifier(sid("layer"), fresh[n].id);
+                desc.putReference(sid("null"), ref);
+                executeAction(sid("delete"), desc, DialogModes.NO);
+            }
+            if (!same(idsOf(indexLayers(doc)), remaining)) throw new Error("删除结果与预览不符，已撤回。");
+            if (survivors.length) selectIds(survivors);
+            return fresh.length;
+        });
+    }
     function currentNames(doc) {
         var selected = selectedIds(doc), match = {}, list = [], all = indexLayers(doc);
         for (var i = 0; i < selected.length; i++) match[key(selected[i])] = true;
         for (i = 0; i < all.length; i++) {
             var layer = all[i], id = idOf(layer);
-            if (match[key(id)] && !(layer.typename === "ArtLayer" && layer.isBackgroundLayer)) list.push({id:id,old:layer.name,next:layer.name,layer:layer});
+            if (match[key(id)] && !lockedFolder(layer) && !(layer.typename === "ArtLayer" && layer.isBackgroundLayer)) list.push({id:id,old:layer.name,next:layer.name,layer:layer});
         }
         return list;
     }
@@ -326,13 +454,16 @@ var LayerOrganizerCompat = (function () {
         var all = bar.add("button", undefined, "扫描整张图");
         var selected = bar.add("button", undefined, "只整理选中层");
         var frame = bar.add("button", undefined, "按框选整理");
+        var pickLayers = bar.add("button", undefined, "多选图层");
         var scope = win.add("panel", undefined, "建议分组");
         scope.alignChildren = ["fill","top"];
         var groups = listBox(scope, true, 128);
         var groupButtons = scope.add("group");
         groupButtons.add("statictext", undefined, "组名");
         var groupName = groupButtons.add("edittext", undefined, "");
-        groupName.characters = 25;
+        groupName.characters = 19;
+        var groupLock = groupButtons.add("button", undefined, "🔓");
+        groupLock.preferredSize.width = 36;
         groupName.helpTip = "选中一个建议分组后可编辑组名";
         var selectFrame = groupButtons.add("button", undefined, "选中框内图层");
         var applyGroup = groupButtons.add("button", undefined, "应用所选分组");
@@ -382,8 +513,12 @@ var LayerOrganizerCompat = (function () {
             var picked = listSelection(groups);
             groupName.enabled = !created.length && picked.length === 1;
             groupName.text = groupName.enabled ? scan.plans[picked[0].index].name : "";
+            groupLock.enabled = picked.length === 1;
+            var item = groupLock.enabled ? (created.length ? created : scan.plans)[picked[0].index] : null;
+            groupLock.text = item && (item.locked || item.lock) ? "🔒" : "🔓";
+            groupLock.helpTip = created.length ? "锁定或解锁文件夹" : "建组后锁定";
             applyGroup.enabled = !created.length && picked.length > 0;
-            locate.enabled = created.length > 0 && picked.length === 1;
+            locate.enabled = created.length > 0 && picked.length === 1 && !item.locked;
             selectFrame.enabled = scan.hits.length > 0;
         }
         function showGroups() {
@@ -426,8 +561,28 @@ var LayerOrganizerCompat = (function () {
             freeField.text = freeField.enabled ? previews[names.selection.index] : "";
         }
         function readNames() { rows = currentNames(doc); freeNames = {}; showNames(); }
+        function askEmpty(ids) {
+            var blanks = emptyLayers(doc, ids);
+            if (!blanks.length) return 0;
+            var dialog = new Window("dialog", "删除空白图层？");
+            dialog.alignChildren = ["fill","top"];
+            dialog.add("statictext", undefined, "发现 " + blanks.length + " 个空白像素层。请选择要删除的层：");
+            var list = listBox(dialog, true, 180), indexes = [];
+            for (var j = 0; j < blanks.length; j++) { list.add("item", blanks[j].path); indexes.push(j); }
+            list.selection = indexes;
+            var buttons = dialog.add("group");
+            buttons.add("button", undefined, "保留", {name:"cancel"});
+            var remove = buttons.add("button", undefined, "删除选中的空白层");
+            remove.onClick = function () { dialog.close(1); };
+            dialog.defaultElement = buttons.children[0];
+            if (dialog.show() !== 1) return 0;
+            var accepted = [], picked = listSelection(list);
+            for (j = 0; j < picked.length; j++) accepted.push(blanks[picked[j].index]);
+            return deleteEmpty(doc, accepted);
+        }
         function runScan(which) {
             return guard(function () {
+                if (which !== "frame" && askEmpty(which === "selected" ? selectedIds(doc) : null)) readNames();
                 scan = scanDocument(doc,which);
                 created = [];
                 showGroups();
@@ -439,6 +594,16 @@ var LayerOrganizerCompat = (function () {
         selected.onClick = runScan("selected");
         frame.onClick = runScan("frame");
         groups.onChange = refreshGroupButtons;
+        groupLock.onClick = guard(function () {
+            var index = listSelection(groups)[0].index;
+            if (created.length) {
+                var item = created[index];
+                setFolderLock(doc,item.id,!item.locked);
+                item.locked = !item.locked;
+                readNames();
+            } else scan.plans[index].lock = !scan.plans[index].lock;
+            refreshGroupButtons();
+        });
         groupName.onChanging = function () {
             var picked = listSelection(groups);
             if (groupName.enabled && picked.length === 1) {
@@ -446,8 +611,56 @@ var LayerOrganizerCompat = (function () {
                 picked[0].text = groupText(scan.plans[picked[0].index]);
             }
         };
+        pickLayers.onClick = guard(function () {
+            var choices = layerChoices(doc);
+            var picker = new Window("dialog", "多选图层");
+            picker.alignChildren = ["fill","top"];
+            picker.add("statictext", undefined, "Ctrl 加选，Shift 连选");
+            var list = listBox(picker, true, 250), every = [], j;
+            function renderList() {
+                list.removeAll();
+                every = [];
+                for (var k = 0; k < choices.length; k++) {
+                    var row = choices[k], blocked = row.locked || row.inherited;
+                    list.add("item", Array(row.depth + 1).join("　") + (blocked ? "🔒 " : row.group ? "▸ " : "") + row.name);
+                    if (!blocked) every.push(k);
+                }
+                list.selection = every;
+            }
+            renderList();
+            var buttons = picker.add("group");
+            buttons.add("button", undefined, "全选").onClick = function () { list.selection = every; };
+            var toggle = buttons.add("button", undefined, "锁定／解锁组");
+            toggle.enabled = false;
+            list.onChange = function () {
+                var items = listSelection(list), one = items.length === 1 ? choices[items[0].index] : null;
+                toggle.enabled = !!(one && one.group && !one.inherited);
+            };
+            toggle.onClick = function () {
+                var row = choices[listSelection(list)[0].index];
+                setFolderLock(doc,row.id,!row.locked);
+                choices = layerChoices(doc);
+                renderList();
+                toggle.enabled = false;
+            };
+            buttons.add("button", undefined, "选中图层", {name:"ok"});
+            buttons.add("button", undefined, "取消", {name:"cancel"});
+            if (picker.show() !== 1) return;
+            var picked = listSelection(list), ids = [];
+            for (j = 0; j < picked.length; j++) {
+                var choice = choices[picked[j].index];
+                if (!choice.locked && !choice.inherited) ids.push(choice.id);
+            }
+            var count = selectChecked(doc, ids);
+            scan = {plans:[],hits:[]};
+            created = [];
+            showGroups();
+            var removed = askEmpty(ids);
+            readNames();
+            say(removed ? "已删除 " + removed + " 个空白图层。Ctrl+Z 可撤销。" : "已选中 " + count + " 层。");
+        });
         selectFrame.onClick = guard(function () {
-            selectIds(scan.hits);
+            selectChecked(doc, scan.hits);
             readNames();
             say("已选中框内 " + scan.hits.length + " 层，可预览命名。");
         });
@@ -462,7 +675,7 @@ var LayerOrganizerCompat = (function () {
         });
         locate.onClick = guard(function () {
             var item = listSelection(groups)[0], id = created[item.index].id;
-            selectIds([id]);
+            selectChecked(doc,[id]);
             if (idOf(doc.activeLayer) !== id) throw new Error("Photoshop 未选中该组。");
             try {
                 var desc = new ActionDescriptor(), ref = new ActionReference();
@@ -499,7 +712,8 @@ var LayerOrganizerCompat = (function () {
         readNames();
         return win.show();
     }
-    return {run:main,scan:scanDocument,group:group,select:selectIds,names:currentNames,standard:standard,rename:rename,resourceTypes:kinds};
+    return {run:main,scan:scanDocument,group:group,select:selectIds,choices:layerChoices,selectChecked:selectChecked,
+        setFolderLock:setFolderLock,selectedIds:selectedIds,emptyLayers:emptyLayers,deleteEmpty:deleteEmpty,names:currentNames,standard:standard,rename:rename,resourceTypes:kinds};
 })();
 if (typeof LayerOrganizerCompatTest === "undefined") {
     try { LayerOrganizerCompat.run(); }

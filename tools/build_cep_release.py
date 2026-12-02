@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import padding
 from lxml import etree
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.9.0"
+VERSION = "0.9.1"
 COMPAT_SCRIPT = "LayerOrganizer-2018-2023.jsx"
 README = ROOT / "LayerOrganizerCEP" / "README-CEP.md"
 
@@ -63,13 +63,19 @@ def build(signer, output):
     with tempfile.TemporaryDirectory(prefix="lo-cep-") as folder:
         temp = Path(folder)
         panel = temp / "extension"
-        for name in ("CSXS/manifest.xml", "host/panel.jsx", "index.html", "panel.js", "styles.css"):
+        for name in ("CSXS/manifest.xml", "index.html", "panel.js", "styles.css"):
             target = panel / name
             target.parent.mkdir(parents=True, exist_ok=True)
             text = (ROOT / "LayerOrganizerCEP" / name).read_text(encoding="utf-8-sig")
-            target.write_bytes(text.encode("utf-8-sig" if name.endswith(".jsx") else "utf-8"))
+            target.write_bytes(text.encode("utf-8"))
         core = (ROOT / "LayerOrganizerJSX" / COMPAT_SCRIPT).read_text(encoding="utf-8-sig")
-        (panel / "host/core.jsx").write_bytes(core.encode("utf-8-sig"))
+        bridge = (ROOT / "LayerOrganizerCEP/host/panel.jsx").read_text(encoding="utf-8-sig")
+        include = f'#include "../../LayerOrganizerJSX/{COMPAT_SCRIPT}"'
+        if bridge.count(include) != 1 or not core.startswith("#target photoshop\n"):
+            raise ValueError("Could not assemble the Photoshop host script")
+        (panel / "host").mkdir()
+        bundled = bridge.replace(include, core.split("\n", 1)[1])
+        (panel / "host/panel.jsx").write_bytes(bundled.encode("utf-8-sig"))
 
         password = secrets.token_urlsafe(24)
         certificate = temp / "signing.p12"
@@ -87,7 +93,7 @@ def build(signer, output):
         digest = hashlib.sha256(zxp.read_bytes()).hexdigest()
         installer = (ROOT / "installer/install-cep.cmd.in").read_text(encoding="utf-8")
         assert installer.count("@ZXP_SHA256@") == 1
-        installer = installer.replace("@ZXP_SHA256@", digest)
+        installer = installer.replace("@ZXP_SHA256@", digest).replace("@VERSION@", VERSION)
         release = output / f"Photoshop-Layer-Organizer-v{VERSION}-CEP-2018-2023-Windows.zip"
         with zipfile.ZipFile(release, "w", compression=zipfile.ZIP_DEFLATED) as package:
             package.write(zxp, zxp.name)

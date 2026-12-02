@@ -36,3 +36,13 @@ details ul { margin: 4px 0; padding-left: 18px; overflow-wrap: break-word; }
 .name-row span { display: block; overflow-wrap: break-word; }
 .name-row .next { color: #a7f0dd; margin-top: 3px; }
 .error { color: #ffb7a8; }
+#picker { margin: 4px 0 10px; padding: 8px; border: 1px solid #45494c; border-radius: 6px; }
+#layerList { max-height: 200px; overflow-y: auto; margin: 4px 0 8px; }
+#layerList label { display: flex; align-items: center; min-height: 25px; overflow-wrap: anywhere; cursor: pointer; }
+#pickCount { color: #bbc0c2; }
+#emptyReview { border: 1px solid #787063; padding: 8px; margin-bottom: 8px; border-radius: 6px; }
+#emptyList { max-height: 150px; overflow-y: auto; margin: 6px 0; }
+#emptyList label { display: flex; align-items: center; min-height: 24px; overflow-wrap: break-word; }
+.picker-row, .layer-title { display: flex; align-items: center; }
+.picker-row label, .layer-title span { min-width: 0; overflow-wrap: break-word; }
+.folder-lock { flex: 0 0 auto; padding: 2px 4px; margin-left: 4px; line-height: 1.3; }

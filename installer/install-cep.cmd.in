@@ -43,7 +43,7 @@ if (Test-Path -LiteralPath $target) {
     if ($existingManifest.ExtensionManifest.ExtensionBundleId -cne $extensionId) {
         throw 'The destination contains a different extension.'
     }
-    if ([Version]$existingManifest.ExtensionManifest.ExtensionBundleVersion -gt [Version]'0.9.0') {
+    if ([Version]$existingManifest.ExtensionManifest.ExtensionBundleVersion -gt [Version]'@VERSION@') {
         throw 'A newer version is already installed.'
     }
 }
@@ -67,7 +67,7 @@ try {
 } finally { $archive.Dispose() }
 $manifest = [xml][IO.File]::ReadAllText((Join-Path $stage 'CSXS\manifest.xml'))
 if ($manifest.ExtensionManifest.ExtensionBundleId -cne $extensionId -or
-    $manifest.ExtensionManifest.ExtensionBundleVersion -cne '0.9.0' -or
+    $manifest.ExtensionManifest.ExtensionBundleVersion -cne '@VERSION@' -or
     -not (Test-Path -LiteralPath (Join-Path $stage 'META-INF\signatures.xml') -PathType Leaf)) {
     throw 'Missing signed Photoshop extension assets.'
 }
@@ -85,8 +85,9 @@ try {
     }
     throw
 }
-Write-Host 'INSTALLED 0.9.0'
+Write-Host 'INSTALLED @VERSION@'
 Write-Host "Extension folder: $target"
-Write-Host 'Restart Photoshop. Open Window > Extensions > Layer Organizer (整理图层).'
+Write-Host 'Restart Photoshop. Open Window > Extensions (Legacy) > Layer Organizer (整理图层).'
+Write-Host 'Open a PSD. Confirm the panel displays its filename to verify the connection.'
 if ($backedUp) { Write-Host "Previous extension backup: $backup" }
 } finally { $installLock.Dispose() }

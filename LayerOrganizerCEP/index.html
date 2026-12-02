@@ -13,8 +13,25 @@
       <button type="button" data-scan="all">扫描整张图</button>
       <button type="button" data-scan="selected">只整理选中层</button>
       <button type="button" data-scan="frame">按框选整理</button>
+      <button type="button" id="togglePicker" aria-expanded="false" aria-controls="picker">多选图层</button>
     </div>
+    <section id="picker" aria-label="多选图层" hidden>
+      <div class="toolbar">
+        <label><input type="checkbox" id="pickAll">全选</label>
+        <span id="pickCount" role="status"></span>
+      </div>
+      <div id="layerList"></div>
+      <button type="button" id="pickApply" class="primary" disabled>在 Photoshop 中选中</button>
+    </section>
     <p id="groupStatus" class="status" role="status">选择扫描范围</p>
+    <section id="emptyReview" aria-labelledby="emptyQuestion" hidden>
+      <strong id="emptyQuestion"></strong>
+      <div id="emptyList"></div>
+      <div class="toolbar">
+        <button type="button" id="keepEmpty">保留</button>
+        <button type="button" id="deleteEmpty">删除勾选的空白层</button>
+      </div>
+    </section>
     <div id="groups"></div>
     <div class="group-actions">
       <button type="button" id="frameLayers" hidden>选中框内图层</button>

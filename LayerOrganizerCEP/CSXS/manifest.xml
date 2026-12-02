@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<ExtensionManifest Version="7.0" ExtensionBundleId="com.layerorganizer.photoshop.cep"
-    ExtensionBundleVersion="0.9.0" ExtensionBundleName="整理图层">
+<ExtensionManifest Version="6.0" ExtensionBundleId="com.layerorganizer.photoshop.cep"
+    ExtensionBundleVersion="0.9.1" ExtensionBundleName="整理图层">
   <ExtensionList>
-    <Extension Id="com.layerorganizer.photoshop.cep.panel" Version="0.9.0"/>
+    <Extension Id="com.layerorganizer.photoshop.cep.panel" Version="0.9.1"/>
   </ExtensionList>
   <ExecutionEnvironment>
     <HostList>
@@ -10,14 +10,13 @@
       <Host Name="PHSP" Version="[19.0,24.99]"/>
     </HostList>
     <LocaleList><Locale Code="All"/></LocaleList>
-    <RequiredRuntimeList><RequiredRuntime Name="CSXS" Version="8.0"/></RequiredRuntimeList>
+    <RequiredRuntimeList><RequiredRuntime Name="CSXS" Version="6.0"/></RequiredRuntimeList>
   </ExecutionEnvironment>
   <DispatchInfoList>
     <Extension Id="com.layerorganizer.photoshop.cep.panel">
       <DispatchInfo>
         <Resources>
           <MainPath>./index.html</MainPath>
-          <ScriptPath>./host/panel.jsx</ScriptPath>
         </Resources>
         <Lifecycle><AutoVisible>true</AutoVisible></Lifecycle>
         <UI>
