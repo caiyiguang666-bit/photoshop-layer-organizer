@@ -1,0 +1,53 @@
+body { margin: 0; padding: 0; overflow-y: auto; background: #202225; }
+.organizer { background: #202225; color: #f2f3f3; padding: 14px; font-family: sans-serif; font-size: 13px; }
+.heading h1 { font-size: 21px; margin: 0 0 3px; }
+.heading p, .footer p { color: #b9bfc1; margin: 0; font-size: 12px; }
+.toolbar { display: flex; flex-wrap: wrap; margin: 14px 0 7px; }
+.organizer button { border: 1px solid #595e62; border-radius: 6px; background: #33363a; color: #f2f3f3; padding: 6px 11px; font-size: 12px; cursor: pointer; }
+.organizer button:hover { background: #42464a; }
+.organizer button:disabled { opacity: .45; cursor: default; }
+.toolbar button { margin-right: 7px; margin-bottom: 5px; }
+.preview { display: flex; height: 208px; align-items: center; justify-content: center; background: #131517; border: 1px solid #44484b; border-radius: 7px; }
+.canvas { display: none; position: relative; width: 100%; height: 100%; background: #292e32; overflow: hidden; }
+.canvas img { position: absolute; object-fit: fill; }
+.bounds { position: absolute; padding: 0; border: 1px solid #66edd2; background: rgba(44, 219, 178, .16); }
+.frame-outline { position: absolute; border: 1px dashed #f2dd9c; }
+.frame-layer { position: absolute; border: 1px solid rgba(141, 241, 218, .42); }
+.summary { margin: 12px 0 7px; font-size: 12px; color: #c8cdce; }
+.groups { min-height: 60px; max-height: 176px; overflow-y: auto; }
+.candidate { margin-bottom: 5px; border: 1px solid #45494c; border-radius: 6px; background: #292c2f; }
+.candidate.active { border-color: #55b6a2; }
+.row { display: flex; align-items: center; padding: 5px; }
+.row .include { min-width: 38px; padding: 3px 4px; margin-right: 5px; }
+.row .include.included { color: #8df1da; }
+.row .details { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 6px; text-align: left; border: 0; }
+.row .qty { margin-left: 7px; margin-right: 4px; color: #b9bfc1; font-size: 11px; }
+.expanded { padding: 2px 8px 8px; }
+.expanded label { color: #c7ccce; font-size: 11px; margin-right: 8px; }
+.expanded input { color: #f2f3f3; background: #1d2022; border: 1px solid #595e62; border-radius: 4px; padding: 4px; font-size: 12px; width: 67%; }
+.reason { color: #b7bec0; font-size: 11px; margin: 6px 0; }
+.member { display: flex; align-items: center; justify-content: space-between; color: #ecedef; margin-top: 4px; font-size: 11px; }
+.member button { margin-left: 5px; padding: 2px 5px; }
+.footer { margin-top: 11px; }
+.footer p { min-height: 30px; }
+.footer p.error { color: #ffb7a8; }
+.organizer button.secondary { width: 100%; margin-top: 4px; }
+.organizer button.primary { width: 100%; margin-top: 4px; color: #0d2a22; background: #83edd3; border: 1px solid #83edd3; font-weight: bold; }
+.organizer button.primary:hover { background: #acf5e3; }
+
+.workspace-switch { display: flex; padding-bottom: 8px; border-bottom: 1px solid #353a3d; }
+.workspace-switch button, .mode-switch button { flex: 1; }
+.workspace-switch button + button, .mode-switch button + button { margin-left: 7px; }
+.organizer button.chosen { color: #a7f0dd; background: #27413e; border-color: #4f9f90; }
+.mode-switch, .rename-selection { display: flex; align-items: center; }
+.rename-selection { margin: 12px 0; }
+.rename-selection span { margin-left: 8px; color: #c8cdce; font-size: 11px; }
+.name-fields label { display: block; margin-bottom: 8px; color: #d0d5d6; font-size: 12px; }
+.name-fields label span { display: block; }
+.name-fields sp-dropdown, .naming input { width: 100%; margin-top: 4px; }
+.naming input { box-sizing: border-box; color: #f2f3f3; background: #1d2022; border: 1px solid #595e62; border-radius: 4px; padding: 5px; }
+.rename-list { min-height: 34px; max-height: 236px; overflow-y: auto; }
+.rename-row { padding: 6px 8px; margin-bottom: 5px; border: 1px solid #45494c; border-radius: 6px; background: #292c2f; }
+.old-name, .new-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.old-name { color: #c5cbcc; font-size: 11px; }
+.new-name { color: #a7f0dd; margin-top: 3px; font-size: 13px; }

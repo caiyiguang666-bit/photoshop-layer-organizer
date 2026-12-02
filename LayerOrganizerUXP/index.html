@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><link rel="stylesheet" href="styles.css"></head>
+<body><div id="organizer-root">
+  <div class="workspace-switch organizer">
+    <button type="button" class="chosen" data-naming="organize">整理</button>
+    <button type="button" data-naming="open">命名</button>
+  </div>
+  <div data-naming="organize-page"><div class="organizer">
+  <div class="heading"><h1>整理图层</h1><p data-part="filename">当前 Photoshop 文档</p></div>
+  <div class="toolbar">
+    <button data-part="scan" type="button">扫描整张图</button>
+    <button data-part="selection" type="button">只整理选中层</button>
+    <button data-part="frame" type="button" style="display:none">按框选整理</button>
+  </div>
+  <div class="preview"><div class="canvas" data-part="canvas"></div></div>
+  <div class="summary" data-part="summary">扫描后可在这里查看建议分组。</div>
+  <div class="groups" data-part="groups"></div>
+  <div class="footer">
+    <p data-part="status" role="status">点击建议组，在预览中查看对应位置。</p>
+    <button class="secondary" data-part="select-hits" type="button" style="display:none">选中框内图层</button>
+    <button class="primary" data-part="apply" type="button" disabled>应用所选分组</button>
+  </div>
+</div>
+</div>
+  <div class="organizer naming" data-naming="page" style="display:none">
+  <div class="mode-switch" aria-label="命名方式">
+    <button type="button" class="chosen" data-naming="standard" aria-pressed="true">规范命名</button>
+    <button type="button" data-naming="free" aria-pressed="false">自由命名</button>
+  </div>
+  <div class="rename-selection">
+    <button type="button" data-naming="reload">读取选中图层</button>
+    <span data-naming="count"></span>
+  </div>
+  <div class="name-fields" data-naming="fields">
+    <label>文件缩写 <input type="text" data-naming="prefix" placeholder="wwmm" aria-label="文件缩写"></label>
+    <label><span>分隔符</span><sp-dropdown data-naming="separator" placeholder="_ 下划线" aria-label="分隔符"></sp-dropdown></label>
+    <label><span>资源类型</span><sp-dropdown data-naming="kind" placeholder="icon · 非按钮图标" aria-label="资源类型"></sp-dropdown></label>
+    <label>起始编号／代号 <input type="text" data-naming="code" value="01" placeholder="02、A1 或 huitui" aria-label="起始编号或代号"></label>
+  </div>
+  <div class="summary" data-naming="example"></div>
+  <div class="rename-list" data-naming="rows"></div>
+  <div class="footer">
+    <p data-naming="status" role="status"></p>
+    <button class="primary" type="button" data-naming="apply" disabled>应用命名</button>
+  </div>
+</div>
+
+</div><script src="main.js"></script></body>
+</html>
