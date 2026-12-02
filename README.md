@@ -1,8 +1,13 @@
 # 整理图层
 
-用于 Adobe Photoshop 的 UXP 插件。在预览中检查建议分组，应用后快速定位新组，并在同一面板里对选中图层批量命名。
+用于 Adobe Photoshop 的图层整理工具。检查建议分组，建组后快速定位，并对选中图层批量命名。
 
-## 安装
+## 选择版本
+
+- **Photoshop 2018–2023**：使用 [v0.8.0 JSX 兼容测试版](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/releases/tag/v0.8.0)。在 Photoshop 中打开 PSD，从「文件 → 脚本 → 浏览」运行解压后的 `LayerOrganizer-2018-2023.jsx`。见[兼容版使用说明](LayerOrganizerJSX/README-2018-2023.md)。
+- **Photoshop 2023（24.5 起）**：可使用 [v0.7.0 UXP 停靠面板](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/releases/tag/v0.7.0)。按下方的 UXP 安装步骤操作。
+
+## 安装 UXP 面板
 
 需要 Windows 和 Photoshop 24.5 或更新版本。C 盘安装包默认识别 Photoshop 2023 的标准安装路径。如果 Photoshop 位于 C 盘的其他位置，可以把 `Photoshop.exe` 拖到安装器上。
 
@@ -12,7 +17,7 @@
 
 安装器将插件写入当前用户的 UXP 目录。升级时会更新同一个插件。路径为 `%APPDATA%\Adobe\UXP\Plugins\External\LayerOrganizerUXP`。
 
-## 使用
+## 使用 UXP 面板
 
 - **整理**　扫描整张图、选中图层，或按画布上的矩形选区整理。检查建议组后再应用。
 - **定位**　建组后点「定位新组」，在 Photoshop 图层面板中选中该组。
@@ -21,12 +26,14 @@
 
 ## 开发与发版
 
-源码在 `LayerOrganizerUXP/`。版本号记录在该目录的 `manifest.json` 中，历史版本见 [CHANGELOG.md](CHANGELOG.md)。
+源码在 `LayerOrganizerUXP/` 和 `LayerOrganizerJSX/`，历史版本见 [CHANGELOG.md](CHANGELOG.md)。
 
 发布新版前更新版本号和更新日志，在 Photoshop 中验证后，用 Python 3.9 或更新版本运行下列命令。ZIP 会写到 `dist/`。
 
 ```sh
 python tools/build_release.py
 ```
+
+用 `python tools/build_compat_release.py` 生成 JSX 兼容版 ZIP。
 
 将对应源码提交打上 `v主版本.次版本.修订版本` 标签。把 ZIP 附到同一标签的 GitHub Release，便于下载和回退。
