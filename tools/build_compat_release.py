@@ -2,7 +2,7 @@ from pathlib import Path
 import zipfile
 
 
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 SCRIPT = "LayerOrganizer-2018-2023.jsx"
 GUIDE = "README-2018-2023.md"
 HERE = Path(__file__).resolve().parent

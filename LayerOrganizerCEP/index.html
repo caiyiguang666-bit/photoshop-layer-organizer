@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>整理图层</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main>
+    <header><h1>整理图层</h1><p id="document">正在连接 Photoshop…</p></header>
+    <div class="toolbar">
+      <button type="button" data-scan="all">扫描整张图</button>
+      <button type="button" data-scan="selected">只整理选中层</button>
+      <button type="button" data-scan="frame">按框选整理</button>
+    </div>
+    <p id="groupStatus" class="status" role="status">选择扫描范围</p>
+    <div id="groups"></div>
+    <div class="group-actions">
+      <button type="button" id="frameLayers" hidden>选中框内图层</button>
+      <button type="button" id="applyGroups" class="primary" disabled>应用所选分组</button>
+    </div>
+    <section class="naming">
+      <button type="button" class="section-toggle" id="toggleNaming" aria-expanded="false" aria-controls="namingBody">
+        <span>批量命名</span><span id="toggleLabel">展开</span>
+      </button>
+      <div id="namingBody" hidden>
+        <div class="toolbar">
+          <button type="button" id="readNames">读取选中图层</button>
+          <select id="mode" aria-label="命名方式"><option value="standard">规范命名</option><option value="free">自由命名</option></select>
+        </div>
+        <div id="standardFields">
+          <div class="field-row">
+            <label>文件缩写<input id="prefix" placeholder="wwmm"></label>
+            <label>起始代号<input id="code" value="01" placeholder="02 或 A1"></label>
+          </div>
+          <label>资源类型<select id="resourceType"></select></label>
+          <label>分隔符<select id="separator"><option value="_">_ 下划线</option><option value="-">- 短横线</option><option value=".">. 点号</option><option value="">无</option></select></label>
+        </div>
+        <p id="nameStatus" class="status" role="status"></p>
+        <div id="names"></div>
+        <button type="button" id="applyNames" class="primary full" disabled>应用命名</button>
+      </div>
+    </section>
+  </main>
+  <script src="panel.js"></script>
+</body>
+</html>

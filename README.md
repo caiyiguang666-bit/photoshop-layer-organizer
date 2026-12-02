@@ -4,7 +4,7 @@
 
 ## 选择版本
 
-- **Photoshop 2018–2023**：使用 [v0.8.0 JSX 兼容测试版](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/releases/tag/v0.8.0)。在 Photoshop 中打开 PSD，从「文件 → 脚本 → 浏览」运行解压后的 `LayerOrganizer-2018-2023.jsx`。见[兼容版使用说明](LayerOrganizerJSX/README-2018-2023.md)。
+- **Photoshop 2018–2023**：使用 [v0.9.0 CEP 扩展](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/releases/tag/v0.9.0)。在「窗口 → 扩展功能 → 整理图层」打开。见 [CEP 安装和使用说明](LayerOrganizerCEP/README-CEP.md)。
 - **Photoshop 2023（24.5 起）**：可使用 [v0.7.0 UXP 停靠面板](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/releases/tag/v0.7.0)。按下方的 UXP 安装步骤操作。
 
 ## 安装 UXP 面板
@@ -26,7 +26,7 @@
 
 ## 开发与发版
 
-源码在 `LayerOrganizerUXP/` 和 `LayerOrganizerJSX/`，历史版本见 [CHANGELOG.md](CHANGELOG.md)。
+源码在 `LayerOrganizerUXP/`、`LayerOrganizerCEP/` 和 `LayerOrganizerJSX/`，历史版本见 [CHANGELOG.md](CHANGELOG.md)。
 
 发布新版前更新版本号和更新日志，在 Photoshop 中验证后，用 Python 3.9 或更新版本运行下列命令。ZIP 会写到 `dist/`。
 
@@ -34,6 +34,6 @@
 python tools/build_release.py
 ```
 
-用 `python tools/build_compat_release.py` 生成 JSX 兼容版 ZIP。
+用 `python tools/build_cep_release.py --signer <ZXPSignCmd.exe>` 生成 Windows CEP 安装包。打包工具需要 `cryptography` 和 `lxml`。脚本版可用 `python tools/build_compat_release.py` 单独打包。
 
 将对应源码提交打上 `v主版本.次版本.修订版本` 标签。把 ZIP 附到同一标签的 GitHub Release，便于下载和回退。

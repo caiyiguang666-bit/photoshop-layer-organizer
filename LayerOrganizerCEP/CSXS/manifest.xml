@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.layerorganizer.photoshop.cep"
+    ExtensionBundleVersion="0.9.0" ExtensionBundleName="整理图层">
+  <ExtensionList>
+    <Extension Id="com.layerorganizer.photoshop.cep.panel" Version="0.9.0"/>
+  </ExtensionList>
+  <ExecutionEnvironment>
+    <HostList>
+      <Host Name="PHXS" Version="[19.0,24.99]"/>
+      <Host Name="PHSP" Version="[19.0,24.99]"/>
+    </HostList>
+    <LocaleList><Locale Code="All"/></LocaleList>
+    <RequiredRuntimeList><RequiredRuntime Name="CSXS" Version="8.0"/></RequiredRuntimeList>
+  </ExecutionEnvironment>
+  <DispatchInfoList>
+    <Extension Id="com.layerorganizer.photoshop.cep.panel">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./index.html</MainPath>
+          <ScriptPath>./host/panel.jsx</ScriptPath>
+        </Resources>
+        <Lifecycle><AutoVisible>true</AutoVisible></Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>整理图层</Menu>
+          <Geometry>
+            <Size><Height>590</Height><Width>330</Width></Size>
+            <MinSize><Height>240</Height><Width>250</Width></MinSize>
+          </Geometry>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+  </DispatchInfoList>
+</ExtensionManifest>

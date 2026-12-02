@@ -1,0 +1,92 @@
+@echo off
+setlocal
+set "LO_CEP_INSTALLER=%~f0"
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command "$source=[IO.File]::ReadAllText($env:LO_CEP_INSTALLER); $separator=[regex]::Match($source,'(?m)^@@POWERSHELL@@\r?$'); if(-not $separator.Success){throw 'Invalid installer.'}; & ([ScriptBlock]::Create($source.Substring($separator.Index+$separator.Length)))"
+set "LO_CEP_RESULT=%errorlevel%"
+if not "%LO_CEP_RESULT%"=="0" echo Exit code: %LO_CEP_RESULT%
+pause
+exit /b %LO_CEP_RESULT%
+@@POWERSHELL@@
+$ErrorActionPreference = 'Stop'
+$extensionId = 'com.layerorganizer.photoshop.cep'
+$parent = [IO.Path]::GetDirectoryName($env:LO_CEP_INSTALLER)
+$package = Join-Path $parent 'LayerOrganizerCEP.zxp'
+$expectedSha256 = '@ZXP_SHA256@'
+$inputFile = [IO.File]::OpenRead($package)
+$hash = [Security.Cryptography.SHA256]::Create()
+try { $digest = [BitConverter]::ToString($hash.ComputeHash($inputFile)).Replace('-', '') }
+finally { $hash.Dispose(); $inputFile.Dispose() }
+if ($digest -ine $expectedSha256) {
+    throw 'The signed package does not match this installer. Unzip the original download again.'
+}
+
+$cep = [IO.Path]::GetFullPath((Join-Path $env:APPDATA 'Adobe\CEP'))
+$extensions = Join-Path $cep 'extensions'
+$target = Join-Path $extensions $extensionId
+$id = [Guid]::NewGuid().ToString('N')
+$stage = Join-Path $cep ('layer-organizer-stage-' + $id)
+$backup = Join-Path $cep ('layer-organizer-backup-' + $id)
+foreach ($path in @($target, $stage, $backup)) {
+    if (-not [IO.Path]::GetFullPath($path).StartsWith($cep + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'The install path is outside the Adobe CEP directory.'
+    }
+}
+[void][IO.Directory]::CreateDirectory($extensions)
+$installLock = [IO.File]::Open((Join-Path $cep 'layer-organizer.install.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+try {
+if (Test-Path -LiteralPath $target) {
+    $existing = Get-Item -LiteralPath $target
+    if (-not $existing.PSIsContainer -or ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The destination is not a normal extension folder.'
+    }
+    $existingManifest = [xml][IO.File]::ReadAllText((Join-Path $target 'CSXS\manifest.xml'))
+    if ($existingManifest.ExtensionManifest.ExtensionBundleId -cne $extensionId) {
+        throw 'The destination contains a different extension.'
+    }
+    if ([Version]$existingManifest.ExtensionManifest.ExtensionBundleVersion -gt [Version]'0.9.0') {
+        throw 'A newer version is already installed.'
+    }
+}
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[void][IO.Directory]::CreateDirectory($stage)
+$archive = [IO.Compression.ZipFile]::OpenRead($package)
+try {
+    foreach ($entry in $archive.Entries) {
+        $destination = [IO.Path]::GetFullPath((Join-Path $stage $entry.FullName))
+        if (-not $destination.StartsWith($stage + '\', [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'The package contains a path outside its destination.'
+        }
+        if (-not $entry.Name) {
+            [void][IO.Directory]::CreateDirectory($destination)
+            continue
+        }
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination))
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $destination, $false)
+    }
+} finally { $archive.Dispose() }
+$manifest = [xml][IO.File]::ReadAllText((Join-Path $stage 'CSXS\manifest.xml'))
+if ($manifest.ExtensionManifest.ExtensionBundleId -cne $extensionId -or
+    $manifest.ExtensionManifest.ExtensionBundleVersion -cne '0.9.0' -or
+    -not (Test-Path -LiteralPath (Join-Path $stage 'META-INF\signatures.xml') -PathType Leaf)) {
+    throw 'Missing signed Photoshop extension assets.'
+}
+
+$backedUp = $false
+try {
+    if (Test-Path -LiteralPath $target) {
+        Move-Item -LiteralPath $target -Destination $backup -ErrorAction Stop
+        $backedUp = $true
+    }
+    Move-Item -LiteralPath $stage -Destination $target -ErrorAction Stop
+} catch {
+    if ($backedUp -and -not (Test-Path -LiteralPath $target)) {
+        Move-Item -LiteralPath $backup -Destination $target -ErrorAction Stop
+    }
+    throw
+}
+Write-Host 'INSTALLED 0.9.0'
+Write-Host "Extension folder: $target"
+Write-Host 'Restart Photoshop. Open Window > Extensions > Layer Organizer (整理图层).'
+if ($backedUp) { Write-Host "Previous extension backup: $backup" }
+} finally { $installLock.Dispose() }

@@ -1,0 +1,38 @@
+* { box-sizing: border-box; }
+html { height: 100%; overflow-y: auto; }
+body { margin: 0; background: #202225; color: #f2f3f3; font: 13px/1.45 "Microsoft YaHei", sans-serif; }
+[hidden] { display: none !important; }
+main { padding: 12px; }
+h1 { margin: 0; font-size: 19px; }
+header p, .status { color: #bbbfc2; margin: 4px 0 10px; overflow-wrap: break-word; }
+button, input, select { font: inherit; color: inherit; border: 1px solid #595e62; border-radius: 5px; }
+button { background: #34373b; padding: 6px 8px; cursor: pointer; }
+button:hover:not(:disabled) { background: #42464a; }
+button:disabled { opacity: .5; cursor: default; }
+input, select { background: #1d2022; min-width: 0; padding: 5px; }
+input[type="checkbox"] { flex: 0 0 auto; margin: 0 8px 0 0; }
+.toolbar, .field-row, .group-actions { display: flex; flex-wrap: wrap; align-items: center; }
+.toolbar > *, .group-actions > * { margin: 0 6px 6px 0; }
+.primary { background: #85edd3; color: #0d2a22; border-color: #85edd3; font-weight: 600; }
+.primary:hover:not(:disabled) { background: #aff4e3; }
+.full { width: 100%; }
+.card, .name-row { padding: 7px; margin-bottom: 6px; border: 1px solid #45494c; border-radius: 6px; background: #292c2f; }
+.group-row, .section-toggle { display: flex; align-items: center; justify-content: space-between; }
+.group-row input[type="text"] { flex: 1; width: 100%; }
+.group-row > span { min-width: 0; overflow-wrap: break-word; }
+.group-row > button { flex-shrink: 0; margin-left: 7px; }
+.group-meta { color: #bbc0c2; margin: 5px 0 0; font-size: 11px; }
+details { margin-top: 4px; }
+summary { cursor: pointer; }
+details ul { margin: 4px 0; padding-left: 18px; overflow-wrap: break-word; }
+.group-actions { margin-top: 8px; }
+.naming { border-top: 1px solid #3c4144; margin-top: 10px; padding-top: 10px; }
+.section-toggle { width: 100%; text-align: left; margin-bottom: 8px; }
+#toggleLabel { color: #bfc4c7; font-size: 11px; }
+#standardFields label { display: block; color: #d0d5d6; margin: 0 0 6px; }
+#standardFields input, #standardFields select, .name-row input { display: block; width: 100%; margin-top: 3px; }
+.field-row > label { flex: 1; min-width: 0; }
+.field-row > label + label { margin-left: 6px !important; }
+.name-row span { display: block; overflow-wrap: break-word; }
+.name-row .next { color: #a7f0dd; margin-top: 3px; }
+.error { color: #ffb7a8; }

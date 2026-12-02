@@ -1,0 +1,156 @@
+#target photoshop
+
+var LayerOrganizerPanel = (function () {
+    var scanState = null;
+    var renameState = null;
+    var nextToken = 0;
+    var oldFlag = $.global.LayerOrganizerCompatTest;
+    $.global.LayerOrganizerCompatTest = true;
+    try {
+        $.evalFile(File(File($.fileName).parent.fsName + "/core.jsx"));
+    } finally {
+        $.global.LayerOrganizerCompatTest = oldFlag;
+    }
+    var core = LayerOrganizerCompat;
+
+    function json(value) {
+        if (value === null) return "null";
+        if (typeof value === "string") {
+            return '"' + value.replace(/[\\"\u0000-\u001f\u2028\u2029]/g, function (ch) {
+                if (ch === "\\" || ch === '"') return "\\" + ch;
+                return "\\u" + ("0000" + ch.charCodeAt(0).toString(16)).slice(-4);
+            }) + '"';
+        }
+        if (typeof value === "number" || typeof value === "boolean") return String(value);
+        var result = [], index;
+        if (value instanceof Array) {
+            for (index = 0; index < value.length; index++) result.push(json(value[index]));
+            return "[" + result.join(",") + "]";
+        }
+        for (index in value) {
+            if (Object.prototype.hasOwnProperty.call(value, index)) result.push(json(index) + ":" + json(value[index]));
+        }
+        return "{" + result.join(",") + "}";
+    }
+    function active() {
+        if (!app.documents.length) throw new Error("请先打开一个 Photoshop 文档。");
+        return app.activeDocument;
+    }
+    function checked(context, token) {
+        var doc = active();
+        if (!context || String(context.token) !== token || doc.id !== context.docId) {
+            throw new Error("文档或预览已变化，请重新扫描或读取图层。");
+        }
+        return doc;
+    }
+    function namesFor(doc) {
+        var rows = core.names(doc), result = [];
+        renameState = {token:++nextToken, docId:doc.id, rows:rows};
+        for (var i = 0; i < rows.length; i++) result.push({id:rows[i].id, name:rows[i].old});
+        return {token:renameState.token, docName:doc.name, rows:result};
+    }
+    function scanView(doc) {
+        var output = [];
+        if (scanState.created) {
+            output = scanState.created;
+        } else {
+            for (var i = 0; i < scanState.plans.length; i++) {
+                var item = scanState.plans[i], members = [];
+                for (var j = 0; j < item.members.length; j++) members.push(item.members[j].name);
+                output.push({id:i,name:item.name,count:item.members.length,reason:item.reason,members:members});
+            }
+        }
+        return {token:scanState.token,docName:doc.name,groups:output,
+            hits:scanState.hits.length,created:Boolean(scanState.created)};
+    }
+    function expand(id) {
+        try {
+            var sid = stringIDToTypeID;
+            var desc = new ActionDescriptor(), ref = new ActionReference();
+            ref.putProperty(sid("property"), sid("layerSectionExpanded"));
+            ref.putIdentifier(sid("layer"), id);
+            desc.putReference(sid("null"), ref);
+            desc.putBoolean(sid("to"), true);
+            executeAction(sid("set"), desc, DialogModes.NO);
+        } catch (unsupported) {}
+    }
+    var commands = {
+        hello:function () {
+            return {docName:app.documents.length ? app.activeDocument.name : "", types:core.resourceTypes};
+        },
+        scan:function (args) {
+            var mode = args[0], doc = active();
+            if (mode !== "all" && mode !== "selected" && mode !== "frame") throw new Error("未知的扫描范围。");
+            scanState = null;
+            var found = core.scan(doc, mode);
+            scanState = {token:++nextToken,docId:doc.id,plans:found.plans,hits:found.hits.slice(0),created:null};
+            return scanView(doc);
+        },
+        selectFrame:function (args) {
+            var doc = checked(scanState, args[0]), hits = scanState.hits;
+            if (!hits.length) throw new Error("请先扫描矩形选区。");
+            var fresh = core.scan(doc, "frame").hits;
+            if (fresh.join(",") !== hits.join(",")) throw new Error("框内图层已变化，请重新扫描。");
+            core.select(hits);
+            return namesFor(doc);
+        },
+        group:function (args) {
+            var doc = checked(scanState, args[0]), chosen = [], indexes = {};
+            if (scanState.created || args.length < 3 || args.length % 2 !== 1) throw new Error("请先选中建议分组。");
+            for (var i = 1; i < args.length; i += 2) {
+                var index = Number(args[i]), item = scanState.plans[index];
+                if (!item || indexes[index]) throw new Error("建议分组无效，请重新扫描。");
+                indexes[index] = true;
+                chosen.push({parent:item.parent,members:item.members,name:args[i+1]});
+            }
+            scanState.created = core.group(doc, chosen);
+            scanState.hits = [];
+            return {grouping:scanView(doc),naming:namesFor(doc)};
+        },
+        locate:function (args) {
+            var doc = checked(scanState, args[0]), created = scanState.created || [], id = Number(args[1]);
+            for (var i = 0; i < created.length; i++) {
+                if (created[i].id !== id) continue;
+                core.select([id]);
+                if (doc.activeLayer.id !== id || doc.activeLayer.typename !== "LayerSet") throw new Error("Photoshop 未选中这一图层组。");
+                expand(id);
+                return namesFor(doc);
+            }
+            throw new Error("所选的新组已失效。");
+        },
+        read:function () { return namesFor(active()); },
+        preview:function (args) {
+            checked(renameState, args[0]);
+            var type = core.resourceTypes[Number(args[2])], separator = args[4];
+            if (!type || (separator !== "_" && separator !== "-" && separator !== "." && separator !== "")) throw new Error("请选择资源类型和分隔符。");
+            return core.standard(renameState.rows.length, args[1], type, args[3], separator);
+        },
+        rename:function (args) {
+            var doc = checked(renameState, args[0]), rows = renameState.rows;
+            if (args.length !== rows.length + 2 || (args[1] !== "standard" && args[1] !== "free")) throw new Error("命名预览已变化。");
+            for (var i = 0; i < rows.length; i++) rows[i].next = args[i + 2];
+            var count = core.rename(doc, rows, args[1] === "standard");
+            var grouping = null;
+            if (scanState && scanState.docId === doc.id && scanState.created) {
+                for (i = 0; i < scanState.created.length; i++) {
+                    var group = scanState.created[i];
+                    for (var j = 0; j < rows.length; j++) if (group.id === rows[j].id) group.name = rows[j].next;
+                }
+                grouping = scanView(doc);
+            }
+            return {count:count,grouping:grouping,naming:namesFor(doc)};
+        }
+    };
+    return {
+        request:function (command, payload) {
+            try {
+                if (!Object.prototype.hasOwnProperty.call(commands, command)) throw new Error("未知的操作。");
+                var args = payload ? payload.split("|") : [];
+                for (var i = 0; i < args.length; i++) args[i] = decodeURIComponent(args[i]);
+                return json({result:commands[command](args)});
+            } catch (error) {
+                return json({error:String(error.message || error)});
+            }
+        }
+    };
+})();

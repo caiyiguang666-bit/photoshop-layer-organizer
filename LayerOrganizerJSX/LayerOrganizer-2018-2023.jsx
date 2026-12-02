@@ -273,6 +273,7 @@ var LayerOrganizerCompat = (function () {
     }
     function rename(doc, rows, unique) {
         var actual = currentNames(doc), changes = {}, total = 0, i;
+        var selection = selectedIds(doc), activeId = idOf(doc.activeLayer);
         if (actual.length !== rows.length) throw new Error("图层选择已变化，请重新读取。");
         for (i = 0; i < rows.length; i++) {
             var row = rows[i];
@@ -299,12 +300,19 @@ var LayerOrganizerCompat = (function () {
                     if (actual[i].layer.name !== next) throw new Error("Photoshop 未接受新名称，已撤回。");
                 }
             }
+            if (!same(selectedIds(doc).sort(), selection.slice(0).sort()) || idOf(doc.activeLayer) !== activeId) {
+                var ordered = [];
+                for (var j = 0; j < selection.length; j++) if (selection[j] !== activeId) ordered.push(selection[j]);
+                ordered.push(activeId);
+                selectIds(ordered);
+                if (!same(selectedIds(doc).sort(), selection.slice(0).sort())) throw new Error("Photoshop 未能恢复原图层选择，已撤回改名。");
+            }
             return total;
         });
     }
 
-    function table(parent, headers, widths, multi, height) {
-        var list = parent.add("listbox", undefined, [], {showHeaders:true,numberOfColumns:headers.length,columnTitles:headers,columnWidths:widths,multiselect:multi});
+    function listBox(parent, multi, height) {
+        var list = parent.add("listbox", undefined, [], {multiselect:multi});
         list.alignment = ["fill","top"];
         list.preferredSize = [580,height];
         return list;
@@ -320,7 +328,7 @@ var LayerOrganizerCompat = (function () {
         var frame = bar.add("button", undefined, "按框选整理");
         var scope = win.add("panel", undefined, "建议分组");
         scope.alignChildren = ["fill","top"];
-        var groups = table(scope, ["组名","图层数","依据"], [293,75,190], true, 128);
+        var groups = listBox(scope, true, 128);
         var groupButtons = scope.add("group");
         groupButtons.add("statictext", undefined, "组名");
         var groupName = groupButtons.add("edittext", undefined, "");
@@ -346,7 +354,8 @@ var LayerOrganizerCompat = (function () {
         var code = fields.add("edittext", undefined, "01");
         code.characters = 6;
         code.helpTip = "起始编号或代号，例如 02、A1";
-        var names = table(panel, [" Photoshop 原名"," 新名称预览"], [285,285], false, 132);
+        panel.add("statictext", undefined, "Photoshop 原名  →  新名称");
+        var names = listBox(panel, false, 132);
         var renameBar = panel.add("group");
         var read = renameBar.add("button",undefined,"读取选中图层");
         var freeField = renameBar.add("edittext",undefined,"");
@@ -363,6 +372,12 @@ var LayerOrganizerCompat = (function () {
             return function () { try { fn(); } catch (e) { say(e.message || String(e)); } };
         }
         function listSelection(list) { return list.selection || []; }
+        function groupText(group) {
+            return (group.name || "图层组") + (group.members ? "  ·  " + group.members.length + " 层  ·  " + group.reason : "  ·  已创建");
+        }
+        function renameText(row, next) {
+            return row.old + "  →  " + (next === undefined ? "填写文件缩写" : next);
+        }
         function refreshGroupButtons() {
             var picked = listSelection(groups);
             groupName.enabled = !created.length && picked.length === 1;
@@ -375,9 +390,7 @@ var LayerOrganizerCompat = (function () {
             groups.removeAll();
             var items = created.length ? created : scan.plans, indexes = [];
             for (var j = 0; j < items.length; j++) {
-                var item = groups.add("item",items[j].name);
-                item.subItems[0].text = created.length ? "" : String(items[j].members.length);
-                item.subItems[1].text = created.length ? "已创建" : items[j].reason;
+                groups.add("item", groupText(items[j]));
                 indexes.push(j);
             }
             if (indexes.length) groups.selection = created.length ? [0] : indexes;
@@ -402,8 +415,7 @@ var LayerOrganizerCompat = (function () {
             }
             for (var j = 0; j < rows.length; j++) {
                 if (free) previews[j] = freeNames[key(rows[j].id)] === undefined ? rows[j].old : freeNames[key(rows[j].id)];
-                var row = names.add("item",rows[j].old);
-                row.subItems[0].text = previews[j] === undefined ? "填写文件缩写" : previews[j];
+                names.add("item", renameText(rows[j], previews[j]));
             }
             if (rows.length) names.selection = Math.min(at,rows.length - 1);
             syncFree();
@@ -431,7 +443,7 @@ var LayerOrganizerCompat = (function () {
             var picked = listSelection(groups);
             if (groupName.enabled && picked.length === 1) {
                 scan.plans[picked[0].index].name = groupName.text;
-                picked[0].text = groupName.text || "图层组";
+                picked[0].text = groupText(scan.plans[picked[0].index]);
             }
         };
         selectFrame.onClick = guard(function () {
@@ -470,7 +482,7 @@ var LayerOrganizerCompat = (function () {
             if (!freeField.enabled) return;
             var j = names.selection.index;
             freeNames[key(rows[j].id)] = previews[j] = freeField.text;
-            names.selection.subItems[0].text = freeField.text;
+            names.selection.text = renameText(rows[j], freeField.text);
             updateNameApply();
         };
         applyNames.onClick = guard(function () {
@@ -487,7 +499,7 @@ var LayerOrganizerCompat = (function () {
         readNames();
         return win.show();
     }
-    return {run:main,scan:scanDocument,group:group,select:selectIds,names:currentNames,standard:standard,rename:rename};
+    return {run:main,scan:scanDocument,group:group,select:selectIds,names:currentNames,standard:standard,rename:rename,resourceTypes:kinds};
 })();
 if (typeof LayerOrganizerCompatTest === "undefined") {
     try { LayerOrganizerCompat.run(); }
