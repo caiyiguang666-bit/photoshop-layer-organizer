@@ -1,8 +1,6 @@
 const assert=require('node:assert/strict');
-const zlib=require('node:zlib');
 const rules=require('../LayerOrganizerUXP/model.js');
 const measure=require('../LayerOrganizerUXP/selection.js');
-const quick=require('../LayerOrganizerUXP/quick-preview.js');
 
 const box=(left,top,right,bottom)=>({left,top,right,bottom});
 const regions=[box(-8,2,2,12),box(40,40,50,50),box(100,5,110,15),box(220,75,230,85),box(286,23,296,33),box(360,60,370,70)];
@@ -40,34 +38,10 @@ async function checkMasks(){
     row(92,box(3,0,8,10),{parents:[]}),row(93,box(-12,0,16,10),{parents:[]})];
   assert.deepEqual(rules.readRows({width:90,height:40,rows:boardRows,frame:box(-40,0,50,10)})
     .filter(r=>!r.disabled).map(r=>r.id),[90,91,93]);
-  let selected=null,saved=0,restores=0,dirty=false;
-  const ctx={hostControl:{suspendHistory:async()=>13,resumeHistory:async(k,commit)=>{assert.equal(k,13);assert.equal(commit,false);dirty=false;restores++;}}};
-  const play=async cmds=>cmds.map(c=>{
-    if(c._obj==='duplicate'){saved++;dirty=true;return {};}
-    if(c._obj==='set'){selected=Object.fromEntries(['left','top','right','bottom'].map(k=>[k,c.to[k]._value]));return {};}
-    if(c._obj==='get'){const a=Array(256).fill(0);for(let y=selected.top;y<selected.bottom;y++)for(let x=selected.left;x<selected.right;x++)a[alpha(x,y)]++;return {histogram:a};}
-    return {};
-  });
-  assert.deepEqual(await measure.histograms(11,r,ctx,play,async()=>{}),weights);
-  assert.equal(saved,1);assert.equal(restores,1);assert.equal(dirty,false);
-  await assert.rejects(measure.histograms(11,r,ctx,async cmds=>{if(cmds[0]._obj==='set')throw Error('test');return play(cmds);},async()=>{}),/test/);assert.equal(restores,2);
+  const captured=await measure.readFrame(imagingMask(alpha),11,r,frame);
+  assert.deepEqual(hits(captured),[1,2,3,4,5,6,82,85]);
+  assert.equal(captured.alphaAt(-7,4),255);
+  assert.equal(captured.alphaAt(45,45),255);
+  assert.equal(captured.alphaAt(75,25),0);
 }
-async function checkPreview(){
-  const a=box(0,0,2,1),b=box(3,0,4,1);
-  const layers=[row(1,a,{kind:1,parents:[]}),row(2,b,{kind:1,parents:[]}),row(3,box(1,0,4,1),{kind:1,parents:[]})].map(r=>({...r,ownVisible:true}));
-  const doc={id:11,width:5,height:2,rows:layers,containers:[{layers}]};
-  const reads=[];const renderer=quick({getPixels:async opts=>{
-    assert(opts.layerID);reads.push(opts.layerID);const width=opts.sourceBounds.right-opts.sourceBounds.left;
-    const color=opts.layerID===1?[250,5,0,255]:[0,120,0,255];
-    return {sourceBounds:opts.sourceBounds,level:0,imageData:{components:4,width,height:1,
-      getData:async()=>Uint8Array.from(Array.from({length:width},()=>color).flat()),dispose(){}}};
-  }});
-  const request=ids=>({ids,listed:[1,2,3]});
-  const p=await renderer(doc,request([1,2]),()=>true);assert.equal(p.width,4);
-  const bytes=Buffer.from(p.src.split(',')[1],'base64');let data;
-  for(let at=8;at<bytes.length;){const n=bytes.readUInt32BE(at);if(bytes.toString('ascii',at+4,at+8)==='IDAT')data=bytes.subarray(at+8,at+8+n);at+=n+12;}
-  assert.deepEqual([...zlib.inflateSync(data)],[0,250,5,0,255,250,5,0,255,0,0,0,0,0,120,0,255]);
-  assert.equal((await renderer(doc,request([2]),()=>true)).width,1);assert.deepEqual(reads,[2,1]);
-  layers[0].hasEffects=true;assert.equal(await renderer(doc,request([1,2]),()=>true),null);assert.deepEqual(reads,[2,1]);
-}
-(async()=>{await checkMasks();await checkPreview();console.log('PASS six islands, artboard and canvas edges, 85% threshold, stale mask, rollback, transparent checked thumbnails and cache');})().catch(e=>{console.error(e);process.exitCode=1;});
+checkMasks().then(()=>console.log('PASS actual marquee islands, artboards, off-canvas and 85% threshold from read-only mask pixels')).catch(e=>{console.error(e);process.exitCode=1;});

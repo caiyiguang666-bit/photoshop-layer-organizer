@@ -1,10 +1,11 @@
 function createPhotoshopHost(photoshop) {
   let imaging;
-  try { imaging = photoshop.imaging; } catch (_) { /* Optional on older hosts. */ }
+  try { imaging=photoshop.imaging; } catch (_) {}
+  if(!imaging)try { imaging=photoshop.imaging_beta; } catch (_) {}
   const apiVersion=Number(document.getElementById('panel').getAttribute('data-api-version'));
   const storage=require('uxp').storage;
-  const actions=require('./actions.js')(photoshop,{signature:doc=>require('./grouping.js').capture(photoshop,storage,imaging,doc)},apiVersion);
-  const preview=require('./focus.js')(photoshop,storage,actions,imaging);
+  const actions=require('./actions.js')(photoshop,{imaging,signature:doc=>require('./grouping.js').capture(photoshop,storage,imaging,doc)},apiVersion);
+  const preview=require('./focus.js')(imaging);
   let tail=Promise.resolve();
   function enqueue(operation){
     const result=tail.then(operation);
@@ -13,7 +14,12 @@ function createPhotoshopHost(photoshop) {
   const host={};
   for(const name of Object.keys(actions))host[name]=(...args)=>enqueue(()=>actions[name](...args));
   delete host.runCommand;
-  host.focusResource=(doc,row,wanted)=>enqueue(()=>wanted()?preview(doc,row,wanted):null);
+  host.focusResource=(doc,row,wanted)=>enqueue(async()=>{
+    const stillCurrent=async()=>wanted()&&(await actions.marqueeStamp(doc))===doc.marqueeStamp;
+    if(!await stillCurrent())return null;
+    const result=await preview(doc,row,wanted);
+    return await stillCurrent()?result:null;
+  });
   return host;
 }
 

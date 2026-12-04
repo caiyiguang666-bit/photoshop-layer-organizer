@@ -2,7 +2,7 @@
   "manifestVersion": 4,
   "id": "com.layerorganizer.photoshop.uxp",
   "name": "整理图层",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "main": "index.html",
   "host": {
     "app": "PS",

@@ -1,112 +1,125 @@
-const {isolationPlan,pngPicture}=require('./resource.js');
-const {area,parentOf}=require('./model.js');
+// Preview is a read-only capability. This module has no Photoshop actions, filesystem or document handles.
+const {area,intersection,surfaces,combine}=require('./model.js');
+const encodePNG=require('./quick-preview.js');
+const limit=320;
 
-module.exports=function focusReader(ps,storage,actions,imaging){
-  const quick=require('./quick-preview.js')(imaging);
-  const doc=id=>({_ref:'document',_id:id}),layer=id=>({_ref:'layer',_id:id});
-  const px=n=>({_unit:'pixelsUnit',_value:n});
-  let serial=0;
-  const token=()=>'LO-focus-'+Date.now().toString(36)+'-'+(++serial);
-  async function play(commands){
-    const out=await ps.action.batchPlay(commands.map(c=>Object.assign({_options:{dialogOptions:'dontDisplay'}},c)),{immediateRedraw:false});
-    const e=out.find(x=>x._obj==='error');if(e)throw Error(e.message||'无法读取资源。');
-    return out;
-  }
-  async function ensure(id){
-    const active=await actions.current();
-    if(!active||active.id!==id)throw Error('文档已切换。');
-  }
-  async function pngFile(f){
-    if(f.getMetadata && (await f.getMetadata()).size>24000000)throw Error('资源太大，无法载入面板。');
-    return pngPicture(await f.read({format:storage.formats.binary}),300000);
-  }
-  async function hidden(source,request,wanted){
-    const plan=isolationPlan(source,request);if(!area(plan.bounds))return null;
-    const result=await ps.core.createTemporaryDocument({documentID:source.id});
-    const id=typeof result==='number'?result:result&&(result.documentID||result.id||result._id);
-    if(!Number.isInteger(id)||id===source.id)throw Error('无法建立独立的后台预览。');
-    let out;
-    try{
-      if(!wanted())return null;
-      const copy=await actions.snapshot({...source,id},source.id);
-      if(copy.rows.length!==source.rows.length||copy.rows.some((r,i)=>r.name!==source.rows[i].name||r.depth!==source.rows[i].depth||r.kind!==source.rows[i].kind))
-        throw Error('图层结构已变化。');
-      const ids=new Map(source.rows.map((r,i)=>[r.id,copy.rows[i].id]));
-      const ref=k=>[layer(ids.get(k)),doc(id)],visible=(k,on)=>({_obj:on?'show':'hide',_target:ref(k)});
-      const keep=new Set(plan.keep),mattes=new Set(plan.clips.map(c=>c.base.id)),changes=[];
-      for(const c of plan.clips){keep.add(c.base.id);for(const p of c.base.parents)keep.add(p);}
-      for(const r of source.rows){
-        if(keep.has(r.id)){
-          if(!r.ownVisible)changes.push(visible(r.id,true));
-          if(r.artboard)changes.push({_obj:'editArtboardEvent',_target:ref(r.id),artboard:{_obj:'artboard',artboardBackgroundType:3},changeBackground:1});
-          if(mattes.has(r.id)){
-            if(r.group||r.hasEffects||r.clipped)throw Error('无法隔离该剪切基底。');
-            changes.push({_obj:'set',_target:ref(r.id),to:{_obj:'layer',fillOpacity:{_unit:'percentUnit',_value:0},blendOptions:{_obj:'blendOptions',blendClipped:false}}});
-          }
-        }else if(r.ownVisible&&(!r.parents.length||keep.has(parentOf(r))))changes.push(visible(r.id,false));
-      }
-      for(let i=0;i<changes.length;i+=64){
-        if(!wanted())return null;
-        await play(changes.slice(i,i+64));
-      }
-      if(!wanted())return null;
-      const b=plan.bounds,box={_obj:'rectangle',left:px(Math.floor(b.left)),top:px(Math.floor(b.top)),right:px(Math.ceil(b.right)),bottom:px(Math.ceil(b.bottom))};
-      // Every operation addresses the owned background document, including crop, resize and save.
-      await play([{_obj:'crop',_target:[doc(id)],to:box,angle:{_unit:'angleUnit',_value:0},delete:true}]);
-      const width=box.right._value-box.left._value,height=box.bottom._value-box.top._value;
-      if(Math.max(width,height)>512){
-        const size={_obj:'imageSize',_target:[doc(id)],constrainProportions:true,scaleStyles:true};
-        size[width>=height?'width':'height']=px(512);await play([size]);
-      }
-      if(!wanted())return null;
-      const fs=storage.localFileSystem;out=await (await fs.getTemporaryFolder()).createFile(token()+'.png',{overwrite:false});
-      await play([{_obj:'save',_target:[doc(id)],as:{_obj:'PNGFormat',method:{_enum:'PNGMethod',_value:'quick'}},
-        in:{_path:fs.createSessionToken(out),_kind:'local'},documentID:id,copy:true,lowerCase:true}]);
-      return wanted()?await pngFile(out):null;
-    }finally{
-      try{await ps.core.deleteTemporaryDocument({documentID:id});}finally{if(out)await out.delete();}
+function numericBox(b){
+  return b&&['left','top','right','bottom'].every(k=>Number.isFinite(b[k]))&&area(b)>0;
+}
+function at(tile,x,y){
+  const b=tile.box;
+  if(x<b.left||y<b.top||x>=b.right||y>=b.bottom)return -1;
+  const col=Math.floor((x-b.left)*tile.width/(b.right-b.left));
+  const row=Math.floor((y-b.top)*tile.height/(b.bottom-b.top));
+  return (row*tile.width+col)*tile.components;
+}
+// Small resources are sampled at full resolution to avoid cache-level rounding at off-origin selections.
+async function tileFrom(imaging,documentID,layerID,box,mask){
+  if(!Number.isInteger(documentID)||documentID<0||!Number.isInteger(layerID)||layerID<0)throw Error('图层编号已失效。');
+  const sourceBounds={left:Math.floor(box.left),top:Math.floor(box.top),right:Math.ceil(box.right),bottom:Math.ceil(box.bottom)};
+  const opts={documentID,layerID,sourceBounds};
+  const wide=sourceBounds.right-sourceBounds.left,high=sourceBounds.bottom-sourceBounds.top;
+  const scaled=area(sourceBounds)>512*512||Math.max(wide,high)>4096;
+  if(scaled)opts.targetSize=wide>=high?{width:limit}:{height:limit};
+  const out=mask?await imaging.getLayerMask({...opts,kind:mask}):
+    await imaging.getPixels({...opts,colorSpace:'RGB',colorProfile:'sRGB IEC61966-2.1',componentSize:8,applyAlpha:false});
+  const im=out&&out.imageData;
+  if(!im)throw Error('Photoshop 未返回图层像素。');
+  try{
+    if(!im.width||!im.height)return null;
+    const {width,height,components}=im,b=out.sourceBounds;
+    if(!numericBox(b)||!(mask?components===1:components===3||components===4))throw Error('图层像素格式不符。');
+    const level=out.level===undefined?0:out.level;
+    if(!Number.isInteger(level)||level<0||level>20||(!scaled&&level!==0))throw Error('读取比例不符。');
+    const m=Math.pow(2,level),actual={left:b.left*m,top:b.top*m,right:b.right*m,bottom:b.bottom*m};
+    const aw=actual.right-actual.left,ah=actual.bottom-actual.top;
+    // Pyramid levels may round a requested edge outwards by less than one cache pixel.
+    if(actual.left<=sourceBounds.left-m||actual.top<=sourceBounds.top-m||actual.right>=sourceBounds.right+m||
+      actual.bottom>=sourceBounds.bottom+m||!intersection(actual,sourceBounds)||
+      (!scaled&&(width!==aw||height!==ah))||
+      (scaled&&(Math.max(width,height)>limit+1||Math.abs(width*ah-height*aw)>2*Math.max(aw,ah))))
+      throw Error('Photoshop 返回的像素超出所选资源。');
+    const raw=await im.getData({chunky:true});
+    if(raw.length!==width*height*components)throw Error('图层像素尺寸不符。');
+    const depth=im.componentSize||raw.BYTES_PER_ELEMENT*8;
+    if(!mask&&depth!==8)throw Error('缩略图位深不符。');
+    const max=depth===32?1:depth===16?32768:depth===8?255:0;
+    if(!max)throw Error('蒙版位深不符。');
+    const data=max===255?Uint8Array.from(raw):Uint8Array.from(raw,v=>Math.round(255*Math.min(1,Math.max(0,v/max))));
+    return {box:actual,width,height,components,data};
+  }finally{im.dispose();}
+}
+
+module.exports=function focusReader(imaging){
+  return async function read(source,row,wanted){
+    if(!wanted()||!source.frame||!row||row.contextOnly||row.empty||row.artboard)return null;
+    if(!imaging||typeof imaging.getPixels!=='function')throw Error('此版本未提供只读图层预览。');
+    const byId=new Map(source.rows.map(r=>[r.id,r])),focus=byId.get(row.id);
+    if(!focus)throw Error('图层已变化，请重新读取。');
+    const chain=[focus,...focus.parents.map(k=>byId.get(k))];
+    if(chain.some(r=>!r))throw Error('父图层已变化。');
+    const clipping=[];
+    let pixelsBox=focus.effectBounds&&area(focus.effectBounds)?focus.effectBounds:focus.bounds;
+    for(const r of chain){
+      if(!r.clipped)continue;
+      const parent=r.parents.length?r.parents[r.parents.length-1]:null;
+      const container=source.containers.find(c=>c.parent===parent);
+      const index=container?container.layers.findIndex(item=>item.id===r.id):-1;
+      const base=index>=0&&container.layers.slice(index+1).find(item=>!item.clipped);
+      if(!base)throw Error('无法核对剪切基底。');
+      clipping.push(base);
+      const b=area(base.effectBounds)?base.effectBounds:base.bounds;
+      pixelsBox=area(pixelsBox)?intersection(pixelsBox,b):b;
+      if(!area(pixelsBox))return null;
     }
-  }
-  async function exportSingle(source,row,wanted){
-    const fs=storage.localFileSystem,id=source.id;
-    const [s,a]=await play([{_obj:'get',_target:[{_property:'targetLayersIDs'},doc(id)]},
-      {_obj:'get',_target:[{_property:'layerID'},{_ref:'layer',_enum:'ordinal',_value:'targetEnum'},doc(id)]}]);
-    if(!Array.isArray(s.targetLayersIDs))throw Error('无法核对当前图层。');
-    const before=s.targetLayersIDs.map(r=>r._id),active=a.layerID;
-    const ordered=before.filter(k=>k!==active).concat(before.includes(active)?[active]:[]);
-    const select=(k,i)=>Object.assign({_obj:'select',_target:[layer(k),doc(id)],makeVisible:false},i?{selectionModifier:{_enum:'selectionModifierType',_value:'addToSelection'}}:{});
-    const restore=ordered.length?ordered.map(select):[{_obj:'selectNoLayers',_target:[{_ref:'layer',_enum:'ordinal',_value:'targetEnum'},doc(id)]}];
-    const switched=before.length!==1||before[0]!==row.id;
-    const folder=await (await fs.getTemporaryFolder()).createFolder(token());
-    try{
-      await ensure(id);if(!wanted())return null;
-      const exportCmd={_obj:'exportSelectionAsFileTypePressed',_target:[layer(row.id),doc(id)],fileType:'png',quality:32,metadata:0,
-        destFolder:folder.nativePath,sRGB:true,openWindow:false};
-      try{await play(switched?[select(row.id,0),exportCmd,...restore]:[exportCmd]);}
-      catch(e){if(switched){await ensure(id);await play(restore);}throw e;}
-      for(let i=0;i<15&&wanted();i++){
-        const files=(await folder.getEntries()).filter(f=>f.isFile&&/\.png$/i.test(f.name));
-        if(files.length===1)return await pngFile(files[0]);
-        if(files.length>1)throw Error('导出返回了多个资源。');
-        await new Promise(r=>setTimeout(r,60));
+    const local=intersection(source.frame,intersection(row.effective||pixelsBox,pixelsBox));
+    if(!local)return null;
+    const parts=surfaces(source)(focus,local),box=parts.reduce(combine,null);
+    if(!area(box))return null;
+    const color=await tileFrom(imaging,source.id,focus.id,box);
+    if(!color||!wanted())return null;
+    const masks=[];
+    for(const r of clipping){
+      if(!wanted())return null;
+      const base=await tileFrom(imaging,source.id,r.id,box);
+      if(!base)return null;
+      masks.push(base);
+    }
+    for(const r of new Set([...chain,...clipping])){
+      for(const [enabled,kind] of [[r.userMask&&r.userMaskEnabled!==false,'user'],[r.vectorMask&&r.vectorMaskEnabled!==false,'vector']]){
+        if(!enabled)continue;
+        if(!wanted())return null;
+        if(typeof imaging.getLayerMask!=='function')throw Error('此版本无法只读取得图层蒙版。');
+        const mask=await tileFrom(imaging,source.id,r.id,box,kind);
+        if(!mask)return null;
+        masks.push(mask);
       }
-      if(wanted())throw Error('Photoshop 未返回图层预览。');return null;
-    }finally{for(const f of await folder.getEntries())if(f.isFile)await f.delete();await folder.delete();}
-  }
-  return async(source,row,wanted)=>{
-    const request={ids:[row.id],listed:[row.id],focus:true};
+    }
     if(!wanted())return null;
-    await ensure(source.id);
-    if(quick){try{const pic=await quick(source,request,wanted);if(pic||!wanted())return pic;}catch(_){}}
-    return actions.runCommand('读取图层预览',async()=>{
-      if(!wanted())return null;await ensure(source.id);
-      if(ps.core&&ps.core.createTemporaryDocument&&ps.core.deleteTemporaryDocument){
-        try{return await hidden(source,request,wanted);}catch(e){if(!wanted())return null;}
+    const width=box.right-box.left,height=box.bottom-box.top,scale=Math.min(1,limit/Math.max(width,height));
+    const w=Math.max(1,Math.ceil(width*scale)),h=Math.max(1,Math.ceil(height*scale));
+    const rgba=new Uint8Array(w*h*4);
+    let filled=false;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const dx=box.left+(x+.5)*width/w,dy=box.top+(y+.5)*height/h;
+      if(parts.length>1&&!parts.some(b=>dx>=b.left&&dx<b.right&&dy>=b.top&&dy<b.bottom))continue;
+      const s=at(color,dx,dy);if(s<0)continue;
+      let alpha=color.components===4?color.data[s+3]:255;
+      if(source.frame.alphaAt)alpha*=source.frame.alphaAt(dx,dy)/255;
+      for(const mask of masks){
+        const j=at(mask,dx,dy);
+        if(j<0){alpha=0;break;}
+        if(mask.components!==3)alpha*=mask.data[j+mask.components-1]/255;
       }
-      const chain=[row,...row.parents.map(k=>source.rows.find(r=>r.id===k))];
-      if(chain.some(r=>r.clipped)||chain.slice(1).some(r=>!r.artboard&&(r.hasMask||r.hasEffects||r.opacity<255||!['normal','passThrough',undefined].includes(r.blend))))
-        throw Error('宿主无法独立读取剪切或父级效果。');
-      return exportSingle(source,row,wanted);
-    });
+      const i=(y*w+x)*4;
+      rgba[i+3]=Math.round(alpha);if(!rgba[i+3])continue;
+      filled=true;rgba[i]=color.data[s];rgba[i+1]=color.data[s+1];rgba[i+2]=color.data[s+2];
+    }
+    if(!filled||!wanted())return null;
+    const result=encodePNG(rgba,w,h);
+    if([...chain,...clipping].some(r=>r.hasEffects||r.filterMask||(r.opacity!==undefined&&r.opacity!==255)||
+      (r.fillOpacity!==undefined&&r.fillOpacity!==255)||!['normal','passThrough',undefined].includes(r.blend)))
+      result.note='图层像素 · 样式以画布为准';
+    return result;
   };
 };

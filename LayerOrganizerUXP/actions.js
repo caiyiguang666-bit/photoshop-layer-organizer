@@ -13,7 +13,7 @@ function createActionHost(ps, helpers, apiVersion) {
   const docRef = id => ({ _ref: 'document', _id: id });
   const layerRef = id => ({ _ref: 'layer', _id: id });
   const props = ['layerID','name','layerSection','layerKind','visible','background','group','layerLocking',
-    'bounds','boundsNoEffects','boundsNoMask','hasUserMask','hasVectorMask','hasFilterMask','layerEffects','mode','opacity','fillOpacity','artboardEnabled','artboard'];
+    'bounds','boundsNoEffects','boundsNoMask','hasUserMask','hasVectorMask','userMaskEnabled','vectorMaskEnabled','hasFilterMask','layerEffects','mode','opacity','fillOpacity','artboardEnabled','artboard'];
   const rules = require('./model.js');
   async function current() {
     if (!app.documents.length) return null;
@@ -78,7 +78,7 @@ function createActionHost(ps, helpers, apiVersion) {
       const locked = selfLocked || parent.locked;
       const record = {id:d.layerID,name:d.name,path:path.join(' / '),parents:parent.parents,depth:stack.length-1,
         artboardBounds:bounds(d.artboard && d.artboard.artboardRect),artboard:!!(d.artboardEnabled||d.artboard),group:folder,selfLocked,fullyLocked:locks.protectAll === true,inherited:parent.locked,locked,visible,ownVisible:d.visible===true,
-        fullBounds:bounds(d.boundsNoMask),userMask:!!d.hasUserMask,vectorMask:!!d.hasVectorMask,filterMask:!!d.hasFilterMask,
+        fullBounds:bounds(d.boundsNoMask),userMask:!!d.hasUserMask,vectorMask:!!d.hasVectorMask,userMaskEnabled:d.userMaskEnabled,vectorMaskEnabled:d.vectorMaskEnabled,filterMask:!!d.hasFilterMask,
         appearanceKey:JSON.stringify(d.layerEffects||null),kind:d.layerKind, hasEffects:!!d.layerEffects, hasMask:!!(d.hasUserMask||d.hasVectorMask||d.hasFilterMask),
         opacity:d.opacity,fillOpacity:d.fillOpacity,blend:d.mode && d.mode._value,
         clipped,background:!!d.background,bounds:bounds(d.boundsNoEffects || d.bounds),effectBounds:bounds(d.bounds),
@@ -136,6 +136,32 @@ function createActionHost(ps, helpers, apiVersion) {
     }
     return runCommand(name,run);
   }
+  // Old hosts may omit the solid flag. Remember an actual, unfeathered Replace
+  // Rectangle notification only while the same document history state is current.
+  let observedRectangle=null, observation=0;
+  async function observeMarquee(event,d){
+    const refs=Array.isArray(d&&d._target)?d._target:[d&&d._target];
+    if(!refs.some(r=>r&&r._ref==='channel'&&r._property==='selection'))return;
+    const epoch=++observation;observedRectangle=null;
+    if(helpers.imaging)return;
+    const shape=d.to;
+    if(event!=='set'||!shape||shape._obj!=='rectangle'||d.selectionModifier||d.by||
+      (d.feather&&Number(d.feather._value||d.feather)>0)||(shape.feather&&Number(shape.feather._value||shape.feather)>0))return;
+    const box=bounds(shape);
+    if(!rules.area(box))return;
+    try{
+      const currentDoc=await current();if(!currentDoc)return;
+      const declared=refs.find(r=>r&&r._ref==='document');
+      if(declared&&declared._id!==undefined&&declared._id!==currentDoc.id)return;
+      const state=await historyState(currentDoc.id);
+      if(epoch===observation)observedRectangle={doc:currentDoc.id,state:state.id,box};
+    }catch(_){}
+  }
+  if(action&&typeof action.addNotificationListener==='function'){
+    const events=['set','addTo','subtractFrom','intersectWith'];
+    Promise.resolve().then(()=>action.addNotificationListener(events,observeMarquee))
+      .catch(()=>Promise.resolve().then(()=>action.addNotificationListener(events.map(event=>({event})),observeMarquee)).catch(()=>{}));
+  }
   async function selectionDescriptor(doc) {
     const active = await checkDoc(doc.id);
     if (modern) {
@@ -160,7 +186,7 @@ function createActionHost(ps, helpers, apiVersion) {
         }
         if (result.selection === null) return null;
         const box = bounds(result.selection) || bounds(result.bounds) || bounds(result);
-        if (box) return {box,solid:result.selection && result.selection.solid===true};
+        if (box) return {box,solid:result.selection && result.selection.solid};
         if (result.selection === undefined && !Object.keys(result).length) return null;
         throw new Error('Photoshop 返回的选区边界格式无法识别。');
       } catch (error) { lastError=error; }
@@ -168,25 +194,53 @@ function createActionHost(ps, helpers, apiVersion) {
     if (unavailable===2) return null;
     throw lastError || new Error('无法读取选区。');
   }
+  async function marqueeStamp(doc){
+    const desc=await selectionDescriptor(doc);
+    return desc?[observation,rules.rectKey(desc.box),desc.solid].join('|'):'none';
+  }
   async function selectionBounds(doc,snap,ctx) {
     const desc=await selectionDescriptor(doc);
-    if(!desc || desc.solid)return desc && desc.box;
-    const snapshotData=snap || await snapshot(doc);
+    if(!desc)return null;
+    let imaging=helpers.imaging;
+    if(!imaging)try{imaging=ps.imaging||ps.imaging_beta;}catch(_){}
+    if(imaging&&typeof imaging.getSelection==='function'){
+      // Ask for the selection itself (no source rectangle) to resolve a ruler/artboard
+      // origin in document pixel coordinates without allocating a full-size mask.
+      let sample;
+      try{
+        sample=await imaging.getSelection({documentID:doc.id,targetSize:{width:1,height:1}});
+        const b=bounds(sample.sourceBounds),m=Math.pow(2,sample.level||0);
+        if(b&&rules.area(b)){
+          const real={left:b.left*m,top:b.top*m,right:b.right*m,bottom:b.bottom*m};
+          if(real.right-real.left===desc.box.right-desc.box.left&&real.bottom-real.top===desc.box.bottom-desc.box.top)desc.box=real;
+          else desc.solid=false;
+        }
+      }catch(_){}finally{if(sample&&sample.imageData)sample.imageData.dispose();}
+    }
+    await checkDoc(doc.id);
+    if(desc.solid===true)return desc.box;
+    const snapshotData=snap||await snapshot(doc);
     const measure=require('./selection.js');
     const request=measure.regions(snapshotData,desc.box);
     if(!request.length)return Object.assign({},desc.box,{weights:new Map(),maskKey:'empty'});
-    let imaging;
-    try{imaging=ps.imaging;}catch(_){}
-    let weights;
-    if(imaging && typeof imaging.getSelection==='function'){
-      try{weights=await measure.pixels(imaging,doc.id,request);}catch(_){/* Try the native alpha channel. */}
+    if(!imaging||typeof imaging.getSelection!=='function'){
+      const observed=observedRectangle;
+      if(desc.solid!==false&&observed&&observed.doc===doc.id&&rules.sameFrame(observed.box,desc.box)){
+        const state=await historyState(doc.id);
+        if(observedRectangle===observed&&state.id===observed.state)return desc.box;
+      }
+      // Some hosts expose the native selection as a readable channel. Its count of
+      // fully selected pixels proves a solid rectangle when it equals the bounding area.
+      try{
+        const [mask]=await play([{_obj:'get',_target:[{_property:'histogram'},{_ref:'channel',_property:'selection'},docRef(doc.id)]}]);
+        if(mask.histogram&&mask.histogram.length===256&&mask.histogram[255]===rules.area(desc.box)&&desc.solid!==false)
+          return desc.box;
+      }catch(_){}
+      throw Error('此版本无法只读核对选区形状。可在面板打开时用矩形选框工具重新拖选。');
     }
-    if(!weights){
-      const legacy=scope=>measure.histograms(doc.id,request,scope,play,checkDoc);
-      weights=ctx!==undefined ? await legacy(ctx) : await runCommand('读取选区蒙版',legacy);
-    }
+    const measured=await measure.readFrame(imaging,doc.id,request,desc.box);
     await checkDoc(doc.id);
-    return measure.frame(desc.box,weights);
+    return measured;
   }
   async function selectAllIds(docId, ids) {
     // Start a fresh selection once. Every later batch appends to that selection.
@@ -433,6 +487,6 @@ function createActionHost(ps, helpers, apiVersion) {
     const [r]=await play([{_obj:'get',_target:[{_property:'layerID'},Object.assign({_ref:'layer'},ordinal),docRef(id)]}]);
     return r.layerID;
   }
-  return {runCommand,current,snapshot,activeLayerID,selectionBounds,rename,group,pick,setLock,deleteEmpty,locateGroup};
+  return {runCommand,current,snapshot,activeLayerID,marqueeStamp,selectionBounds,rename,group,pick,setLock,deleteEmpty,locateGroup};
 }
 module.exports = createActionHost;

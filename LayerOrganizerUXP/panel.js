@@ -71,15 +71,16 @@ module.exports=function mount(host){
     const r=hasRead&&doc&&nodes.get(focus),row=r&&r.r;
     el('preview-name').textContent=row?row.name:'';
     el('preview-name').setAttribute('title',row?row.path:'');
-    el('preview-state').textContent=row?(row.inherited?'上级已锁定':row.locked?'已锁定':row.pending?'待核对':row.clipped?'剪切蒙版':row.group?'文件夹':row.visible?'可见':'已隐藏'):'';
+    const info=row?(row.inherited?'上级已锁定':row.locked?'已锁定':row.pending?'待核对':row.clipped?'剪切蒙版':row.group?'文件夹':row.visible?'可见':'已隐藏'):'';
+    el('preview-state').textContent=info;
     el('preview-info').className=row?'has-focus':'';
     if(!row||!canPreview(row)){
       picture=null;lastImageKey=null;fit();
       el('empty-preview').textContent=!hasRead||!doc||!doc.frame?'请先在画布上框选':'此层无可预览内容';return;
     }
-    if(lastImageKey===focus&&picture)return;
+    if(lastImageKey===focus&&picture){el('preview-state').textContent=picture.note||info;return;}
     const source=doc,id=row.id;
-    const apply=p=>{picture=p;lastImageKey=id;el('resource').setAttribute('src',p.src);fit();};
+    const apply=p=>{picture=p;lastImageKey=id;el('preview-state').textContent=p.note||info;el('resource').setAttribute('src',p.src);fit();};
     if(images.has(id)){apply(images.get(id));return;}
     picture=null;lastImageKey=null;fit();el('empty-preview').textContent='正在读取图层…';
     const wanted=()=>ticket===previewTicket&&visible&&!busy&&!batch&&!dialog&&doc===source&&focus===id;
@@ -94,7 +95,7 @@ module.exports=function mount(host){
           images.set(id,p);
         }
         apply(p);
-      }catch(error){if(wanted()){el('empty-preview').textContent='当前无法预览此图层';el('empty-preview').setAttribute('title',error.message||String(error));}}
+      }catch(error){if(wanted()){el('empty-preview').textContent='当前无法只读预览此图层';el('empty-preview').setAttribute('title',error.message||String(error));}}
     },200);
   }
   el('fit').addEventListener('click',fit);
@@ -108,12 +109,20 @@ module.exports=function mount(host){
   document.addEventListener('pointermove',e=>{if(drag){panX=drag.px+e.clientX-drag.x;panY=drag.py+e.clientY-drag.y;draw();}});
   for(const event of ['pointerup','pointercancel'])document.addEventListener(event,()=>{drag=null;});
 
+  function clearOldFrame(current){
+    reset();
+    doc={id:current.id,name:current.name,width:current.width,height:current.height,rows:[],containers:[],frame:null};
+    render();preview();
+    const message='选框已变化，请点击「读取画布框选」。';
+    el('empty-preview').textContent=message;status(message);
+  }
   async function refresh(explicit=false){
     const ticket=++readTicket,prior=doc,oldRows=new Map(rows.map(r=>[r.id,r]));
     const current=await host.current();if(ticket!==readTicket)return;
     if(!current){reset();doc=null;status('请先打开 Photoshop 文档。');render();return;}
     const same=prior&&prior.id===current.id;
     const read=explicit||!!(same&&hasRead);
+    const stamp=read?await host.marqueeStamp(current):null;
     const fresh=read?await host.snapshot(current):{id:current.id,name:current.name,width:current.width,height:current.height,rows:[],containers:[]};
     try{fresh.frame=read?await host.selectionBounds(current,fresh):null;}
     catch(e){
@@ -123,6 +132,11 @@ module.exports=function mount(host){
     if(ticket!==readTicket)return;
     const active=await host.current();if(ticket!==readTicket)return;
     if(!active||active.id!==current.id){await refresh(false);return;}
+    if(read){
+      fresh.marqueeStamp=await host.marqueeStamp(current);
+      if(ticket!==readTicket)return;
+      if(stamp!==fresh.marqueeStamp){clearOldFrame(current);return;}
+    }
     if(!same)reset();
     const keep=same&&rules.sameFrame(prior.frame,fresh.frame);
     const next=rules.readRows(fresh);
@@ -457,7 +471,12 @@ module.exports=function mount(host){
     if(!hasRead||!doc||dialog||editing||batch||busy)return;
     const source=doc,epoch=focusEpoch;
     let id;
-    try{id=await host.activeLayerID(source.id);}catch(_){return;}
+    try{
+      const stamp=await host.marqueeStamp(source);
+      if(!visible||busy||doc!==source||editing||dialog||batch)return;
+      if(stamp!==source.marqueeStamp){clearOldFrame(source);return;}
+      id=await host.activeLayerID(source.id);
+    }catch(_){return;}
     if(!visible||busy||doc!==source||editing||dialog||batch||epoch!==focusEpoch)return;
     const previous=nativeActive;nativeActive=id;
     if(previous!==null&&id!==previous&&nodes.has(id))setFocus(id);
