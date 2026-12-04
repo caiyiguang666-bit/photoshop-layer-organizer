@@ -143,6 +143,7 @@ function createActionHost(ps, helpers, apiVersion) {
     const refs=Array.isArray(d&&d._target)?d._target:[d&&d._target];
     if(!refs.some(r=>r&&r._ref==='channel'&&r._property==='selection'))return;
     const epoch=++observation;observedRectangle=null;
+    if(helpers.marqueeChanged)helpers.marqueeChanged();
     if(helpers.imaging)return;
     const shape=d.to;
     if(event!=='set'||!shape||shape._obj!=='rectangle'||d.selectionModifier||d.by||
@@ -178,7 +179,7 @@ function createActionHost(ps, helpers, apiVersion) {
     for (const target of [docRef(doc.id), Object.assign({_ref:'document'},ordinal)]) {
       await checkDoc(doc.id);
       try {
-        const [result] = await action.batchPlay([{_obj:'get',_target:[{_property:'selection'},target]}],{});
+        const [result] = await action.batchPlay([{_obj:'get',_target:[{_property:'selection'},target],_options:{dialogOptions:'dontDisplay'}}],{});
         await checkDoc(doc.id);
         if (result._obj === 'error') {
           if (result.result === -25920) {unavailable++;continue;}
@@ -241,6 +242,20 @@ function createActionHost(ps, helpers, apiVersion) {
     const measured=await measure.readFrame(imaging,doc.id,request,desc.box);
     await checkDoc(doc.id);
     return measured;
+  }
+  // Keep one host scope for the entire scan, including all asynchronous mask reads.
+  // Write operations already have their own scope and call selectionBounds directly.
+  function readFrame(doc){
+    return runCommand('读取画布框选',async ctx=>{
+      const stamp=await marqueeStamp(doc);
+      const fresh=await snapshot(doc);
+      fresh.frame=await selectionBounds(doc,fresh,ctx);
+      if(ctx&&ctx.isCancelled)throw Error('已取消读取画布框选。');
+      fresh.marqueeStamp=await marqueeStamp(doc);
+      if(stamp!==fresh.marqueeStamp)return null;
+      try{fresh.activeID=await activeLayerID(doc.id);}catch(_){fresh.activeID=null;}
+      return fresh;
+    });
   }
   async function selectAllIds(docId, ids) {
     // Start a fresh selection once. Every later batch appends to that selection.
@@ -487,6 +502,6 @@ function createActionHost(ps, helpers, apiVersion) {
     const [r]=await play([{_obj:'get',_target:[{_property:'layerID'},Object.assign({_ref:'layer'},ordinal),docRef(id)]}]);
     return r.layerID;
   }
-  return {runCommand,current,snapshot,activeLayerID,marqueeStamp,selectionBounds,rename,group,pick,setLock,deleteEmpty,locateGroup};
+  return {runCommand,current,snapshot,activeLayerID,marqueeStamp,readFrame,selectionBounds,rename,group,pick,setLock,deleteEmpty,locateGroup};
 }
 module.exports = createActionHost;

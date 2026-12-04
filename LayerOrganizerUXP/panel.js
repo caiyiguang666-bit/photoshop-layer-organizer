@@ -55,7 +55,7 @@ module.exports=function mount(host){
     img.style.width=iw+'px';img.style.height=ih+'px';img.style.left=((w-iw)/2+panX)+'px';img.style.top=((h-ih)/2+panY)+'px';
     stage.style.cursor=zoom>1?'grab':'default';
   }
-  let previewTimer;
+  let previewTimer,autoAttempt=null,autoRetryAt=0,polling=false;
   let nativeActive=null,focusEpoch=0;
   const canPreview=r=>!!r&&!r.artboard&&!r.empty&&r.kind!==2&&!r.contextOnly;
   function setFocus(id){
@@ -109,12 +109,11 @@ module.exports=function mount(host){
   document.addEventListener('pointermove',e=>{if(drag){panX=drag.px+e.clientX-drag.x;panY=drag.py+e.clientY-drag.y;draw();}});
   for(const event of ['pointerup','pointercancel'])document.addEventListener(event,()=>{drag=null;});
 
-  function clearOldFrame(current){
+  function clearFrame(current,message){
     reset();
     doc={id:current.id,name:current.name,width:current.width,height:current.height,rows:[],containers:[],frame:null};
     render();preview();
-    const message='选框已变化，请点击「读取画布框选」。';
-    el('empty-preview').textContent=message;status(message);
+    el('empty-preview').textContent=message;el('no-rows').textContent=message;status(message);
   }
   async function refresh(explicit=false){
     const ticket=++readTicket,prior=doc,oldRows=new Map(rows.map(r=>[r.id,r]));
@@ -122,21 +121,35 @@ module.exports=function mount(host){
     if(!current){reset();doc=null;status('请先打开 Photoshop 文档。');render();return;}
     const same=prior&&prior.id===current.id;
     const read=explicit||!!(same&&hasRead);
-    const stamp=read?await host.marqueeStamp(current):null;
-    const fresh=read?await host.snapshot(current):{id:current.id,name:current.name,width:current.width,height:current.height,rows:[],containers:[]};
-    try{fresh.frame=read?await host.selectionBounds(current,fresh):null;}
-    catch(e){
-      if(ticket===readTicket){reset();doc=Object.assign({},fresh,{frame:null});render();preview();}
-      throw e;
+    if(read)status('正在读取画布选区…');
+    let fresh;
+    try{
+      fresh=read?await host.readFrame(current):{id:current.id,name:current.name,width:current.width,height:current.height,rows:[],containers:[],frame:null};
+    }catch(error){
+      if(ticket!==readTicket)return;
+      const active=await host.current();
+      if(ticket!==readTicket)return;
+      if(!active||active.id!==current.id){await refresh(false);return;}
+      const message='读取失败，请重试「读取画布框选」。';
+      if(!same||!hasRead||!prior.frame){
+        clearFrame(active,message);
+      }else{
+        // Keep the last successful checkbox draft on a temporary failure. Discard
+        // it only if Photoshop positively reports a different marquee.
+        let stamp;
+        try{stamp=await host.marqueeStamp(current);}catch(_){}
+        if(ticket!==readTicket)return;
+        if(stamp!==undefined&&stamp!==prior.marqueeStamp)clearFrame(current,'选框已变化，等选框稳定后重新读取。');
+      }
+      if(Number(error.number)===9)autoRetryAt=Date.now()+1500;
+      const reason=Number(error.number)===9?'Photoshop 正在执行其他操作。':(error.message||String(error));
+      throw Error(message+' '+reason);
     }
     if(ticket!==readTicket)return;
     const active=await host.current();if(ticket!==readTicket)return;
     if(!active||active.id!==current.id){await refresh(false);return;}
-    if(read){
-      fresh.marqueeStamp=await host.marqueeStamp(current);
-      if(ticket!==readTicket)return;
-      if(stamp!==fresh.marqueeStamp){clearOldFrame(current);return;}
-    }
+    if(!fresh){clearFrame(current,'选框已变化，等选框稳定后重新读取。');autoAttempt=null;return;}
+    if(read){autoAttempt=current.id+'|'+fresh.marqueeStamp;autoRetryAt=0;}
     if(!same)reset();
     const keep=same&&rules.sameFrame(prior.frame,fresh.frame);
     const next=rules.readRows(fresh);
@@ -151,8 +164,7 @@ module.exports=function mount(host){
       const first=rows.find(r=>!r.disabled&&!r.pending&&canPreview(r))||rows.find(canPreview);
       focus=first?first.id:null;
     }
-    nativeActive=null;focusEpoch++;
-    if(read&&host.activeLayerID){try{nativeActive=await host.activeLayerID(current.id);}catch(_){}if(ticket!==readTicket)return;}
+    nativeActive=read?fresh.activeID:null;focusEpoch++;
     if(explicit){
       const hits=next.filter(r=>!r.contextOnly&&!r.pending&&!r.disabled).length;
       status(!fresh.frame?'请先在画布上框选。':'已读取选区 '+Math.round(fresh.frame.right-fresh.frame.left)+' × '+Math.round(fresh.frame.bottom-fresh.frame.top)+' px，达到 85% 的可选图层 '+hits+' 个。');
@@ -254,7 +266,7 @@ module.exports=function mount(host){
       if(canRename(r)&&(!editing||editing.id!==r.id))row.appendChild(button('edit','✎','修改 '+r.name+' 的名称',()=>startEdit(r)));
       parent.appendChild(row);if(r.group)parent.appendChild(containers.get(r.id));
     }
-    el('no-rows').textContent=rows.length?'':!doc?'请先打开文档':!hasRead?'先在画布框选，再读取':!doc.frame?'请先在画布上框选':'框内没有可选图层';
+    el('no-rows').textContent=rows.length?'':!doc?'请先打开文档':!hasRead?'在画布拖出选框后自动读取':!doc.frame?'请先在画布上框选':'框内没有可选图层';
   }
   function toggleAll(){
     if(busy)return;
@@ -468,24 +480,48 @@ module.exports=function mount(host){
     const w=el('panel').clientWidth;if(lastWidth===w)return;lastWidth=w;el('panel').className=w<=300?'narrow':'';draw();
   }
   async function followActive(){
-    if(!hasRead||!doc||dialog||editing||batch||busy)return;
+    if(!doc||dialog||editing||batch||busy)return;
     const source=doc,epoch=focusEpoch;
+    const stamp=await host.marqueeStamp(source);
+    if(!visible||busy||doc!==source||editing||dialog||batch)return;
+    if(stamp==='none'){
+      autoAttempt=null;autoRetryAt=0;
+      if(source.frame)clearFrame(source,'选区已取消。');
+      return;
+    }
+    if(!hasRead||stamp!==source.marqueeStamp){
+      const key=source.id+'|'+stamp;
+      if(autoAttempt===key&&(!autoRetryAt||Date.now()<autoRetryAt))return;
+      autoAttempt=key;autoRetryAt=0;
+      clearTimeout(previewTimer);previewTicket++;
+      picture=null;lastImageKey=null;fit();el('empty-preview').textContent='正在读取画布选区…';
+      await work(()=>refresh(true));
+      return;
+    }
     let id;
-    try{
-      const stamp=await host.marqueeStamp(source);
-      if(!visible||busy||doc!==source||editing||dialog||batch)return;
-      if(stamp!==source.marqueeStamp){clearOldFrame(source);return;}
-      id=await host.activeLayerID(source.id);
-    }catch(_){return;}
+    try{id=await host.activeLayerID(source.id);}catch(_){return;}
     if(!visible||busy||doc!==source||editing||dialog||batch||epoch!==focusEpoch)return;
     const previous=nativeActive;nativeActive=id;
     if(previous!==null&&id!==previous&&nodes.has(id))setFocus(id);
   }
-  async function poll(){
-    if(!visible)return;
-    try{layout();if(!busy){const active=await host.current();if(!busy&&(active&&active.id)!==(doc&&doc.id))await refresh();else await followActive();}}
-    catch(e){status(e.message||String(e),true);}
-    if(visible)timer=setTimeout(poll,700);
+  function schedule(delay){
+    clearTimeout(timer);
+    if(visible&&!polling)timer=setTimeout(poll,delay);
   }
-  return {show(){if(visible)return;visible=true;layout();(async()=>{const active=await host.current();if(!doc||!active||active.id!==doc.id)await refresh();else preview();})().catch(e=>status(e.message,true));timer=setTimeout(poll,700);},hide(){visible=false;clearTimeout(timer);clearTimeout(previewTimer);previewTicket++;}};
+  async function poll(){
+    if(!visible||polling)return;
+    polling=true;
+    try{
+      layout();
+      if(!busy){
+        const active=await host.current();
+        if(!busy&&(active&&active.id)!==(doc&&doc.id))await refresh();
+        if(!busy)await followActive();
+      }
+    }catch(e){if(visible&&!busy)status(e.message||String(e),true);}
+    finally{polling=false;schedule(600);}
+  }
+  host.onMarqueeChange(()=>schedule(180));
+  return {show(){if(visible)return;visible=true;layout();schedule(0);if(doc&&hasRead)preview();},
+    hide(){visible=false;clearTimeout(timer);clearTimeout(previewTimer);previewTicket++;}};
 };

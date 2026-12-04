@@ -4,7 +4,8 @@ function createPhotoshopHost(photoshop) {
   if(!imaging)try { imaging=photoshop.imaging_beta; } catch (_) {}
   const apiVersion=Number(document.getElementById('panel').getAttribute('data-api-version'));
   const storage=require('uxp').storage;
-  const actions=require('./actions.js')(photoshop,{imaging,signature:doc=>require('./grouping.js').capture(photoshop,storage,imaging,doc)},apiVersion);
+  let marqueeListener=null;
+  const actions=require('./actions.js')(photoshop,{imaging,marqueeChanged:()=>{if(marqueeListener)marqueeListener();},signature:doc=>require('./grouping.js').capture(photoshop,storage,imaging,doc)},apiVersion);
   const preview=require('./focus.js')(imaging);
   let tail=Promise.resolve();
   function enqueue(operation){
@@ -14,11 +15,23 @@ function createPhotoshopHost(photoshop) {
   const host={};
   for(const name of Object.keys(actions))host[name]=(...args)=>enqueue(()=>actions[name](...args));
   delete host.runCommand;
-  host.focusResource=(doc,row,wanted)=>enqueue(async()=>{
-    const stillCurrent=async()=>wanted()&&(await actions.marqueeStamp(doc))===doc.marqueeStamp;
-    if(!await stillCurrent())return null;
-    const result=await preview(doc,row,wanted);
-    return await stillCurrent()?result:null;
+  host.onMarqueeChange=listener=>{marqueeListener=listener;};
+  host.marqueeStamp=doc=>enqueue(async()=>{
+    try{return await actions.marqueeStamp(doc);}
+    catch(error){
+      if(apiVersion!==2||!/modal scope|executeasmodal|模态/i.test(error.message||''))throw error;
+      return actions.runCommand('核对画布选区',()=>actions.marqueeStamp(doc));
+    }
+  });
+  host.focusResource=(doc,row,wanted)=>enqueue(()=>{
+    if(!wanted())return null;
+    return actions.runCommand('读取图层预览',async ctx=>{
+      const valid=()=>wanted()&&!(ctx&&ctx.isCancelled);
+      const current=async()=>valid()&&(await actions.marqueeStamp(doc))===doc.marqueeStamp;
+      if(!await current())return null;
+      const result=await preview(doc,row,valid);
+      return await current()?result:null;
+    });
   });
   return host;
 }
