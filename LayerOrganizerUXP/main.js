@@ -3,6 +3,7 @@ function rectArea(rect) {
 }
 
 function overlap(a, b) {
+  if (!a || !b) return 0;
   return rectArea({
     left: Math.max(a.left, b.left), top: Math.max(a.top, b.top),
     right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom)
@@ -92,6 +93,16 @@ function sameItems(a, b) {
   return a.length === b.length && a.every((item, index) => item === b[index]);
 }
 
+function frameBounds(layer) {
+  return rectArea(layer.effectBounds) ? layer.effectBounds : layer.bounds;
+}
+
+function frameHitsFor(snapshot, frame) {
+  // Selection follows the bounds of each content layer, including hidden and clipped layers.
+  // An unlocked folder is traversed, not selected as a single large rectangle.
+  return snapshot.rows.filter(layer => !layer.group && !layer.inherited && overlap(frameBounds(layer), frame) > 0);
+}
+
 function insideFrame(layer, frame) {
   const area = rectArea(layer.bounds);
   return area > 0 && overlap(layer.bounds, frame) >= area * 0.85;
@@ -104,7 +115,7 @@ function canCrossLayers(layers, target) {
 
 function makeFramePlan(snapshot, frame) {
   const candidates = [];
-  const hits = [];
+  const hits = frameHitsFor(snapshot, frame);
   for (const { parent, layers } of snapshot.containers) {
     const blocked = clippingChain(layers);
     let run = [];
@@ -119,7 +130,6 @@ function makeFramePlan(snapshot, frame) {
         if (run.length) intervening.push(blocked.has(layer.id) ? { ...layer, plainStack: false } : layer);
         continue;
       }
-      hits.push(layer);
       if (!canCrossLayers(intervening, layer)) finishRun();
       run.push(layer);
     }
@@ -200,7 +210,7 @@ function createPhotoshopHost(photoshop) {
   return require('./actions.js')(photoshop, {preview, signature: async doc => {
     if (!imaging || !imaging.getPixels) return null;
     try { return await signature(doc); } catch (_) { return null; }
-  }, sameItems, makeFramePlan, locateFrameGroup, locateRun, clippingChain, eligible});
+  }, sameItems, frameHitsFor, locateFrameGroup, locateRun, clippingChain, eligible});
 }
 
 function mountOrganizer(root, host, selectionChanged) {
@@ -290,7 +300,7 @@ function mountOrganizer(root, host, selectionChanged) {
     }
     if (frame) {
       position(make('div', 'frame-outline'), frame);
-      if (!plans.length) frameHits.forEach(layer => position(make('div', 'frame-layer'), layer.bounds));
+      if (!plans.length) frameHits.forEach(layer => position(make('div', 'frame-layer'), frameBounds(layer)));
     }
     plans.forEach((plan, index) => {
       const bounds = combinedBounds(plan.layers);
@@ -506,9 +516,7 @@ function mountOrganizer(root, host, selectionChanged) {
       picture = await host.preview(doc);
       if (useFrame) {
         summary.textContent = `框内 ${frameHits.length} 层 · ${plans.length} 个分组`;
-        const count = plans.reduce((total, plan) => total + plan.layers.length, 0);
-        say(!frameHits.length ? '框内没有可独立整理的图层。可扩大选区后再试。' :
-          (count < frameHits.length ? '部分命中层需要保留原叠放位置。可以仍在图层面板选中所有命中层。' : '查看建议分组后应用，或先在图层面板选中这些层。'));
+        say(frameHits.length ? '可一次选中所有与选框相交的图层。' : '选框内未找到有范围的图层，请检查选框位置和文件夹锁。');
         return;
       }
       const scope = selectedOnly ? '选中图层' : '整张图';
@@ -537,7 +545,19 @@ function mountOrganizer(root, host, selectionChanged) {
       busy = true;
       refreshActions();
       try {
-        const count = await host.selectLayers(snapshot.id, frameHits, frame);
+        const result = await host.selectLayers(snapshot.id);
+        const changed = !sameItems(frameHits.map(layer => layer.id), result.hits.map(layer => layer.id)) ||
+          ['left','top','right','bottom'].some(side => frame[side] !== result.frame[side]);
+        snapshot = result.snapshot;
+        frame = result.frame;
+        frameHits = result.hits;
+        if (changed) {
+          plans = makeFramePlan(snapshot,frame).plans;
+          active = plans.length ? 0 : -1;
+          render();
+        }
+        summary.textContent = '框内 ' + frameHits.length + ' 层 · ' + plans.length + ' 个分组';
+        const count = frameHits.length;
         selectionChanged();
         say(`已在图层面板选中 ${count} 层。`);
       } catch (error) {

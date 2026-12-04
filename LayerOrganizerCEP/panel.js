@@ -11,12 +11,12 @@
     function invokeHost(path, op, payload) {
         try {
             var host = $.global.LayerOrganizerPanel;
-            if (!host || host.version !== "0.10.0") {
+            if (!host || host.version !== "0.10.1") {
                 var file = new File(path);
                 if (!file.exists) return "!" + "未找到扩展脚本 " + file.fsName;
                 $.evalFile(file);
                 host = $.global.LayerOrganizerPanel;
-                if (!host || host.version !== "0.10.0") return "!扩展脚本初始化失败，请检查已安装的版本。";
+                if (!host || host.version !== "0.10.1") return "!扩展脚本初始化失败，请检查已安装的版本。";
             }
             return host.request(op, payload);
         } catch (error) {
@@ -329,9 +329,10 @@
     });
     frameLayers.onclick = function () {
         action("selectFrame", [grouping.token], function (data) {
+            if (data.grouping) setGroup(data.grouping);
             openNaming(true);
-            setNames(data);
-            status(groupStatus, "已选中框内 " + data.rows.length + " 层");
+            setNames(data.naming);
+            status(groupStatus, "已选中框内 " + data.count + " 层");
         });
     };
     applyGroups.onclick = function () {

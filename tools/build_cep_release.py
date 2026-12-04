@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import padding
 from lxml import etree
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.10.0"
+VERSION = "0.10.1"
 COMPAT_SCRIPT = "LayerOrganizer-2018-2023.jsx"
 README = ROOT / "LayerOrganizerCEP" / "README-CEP.md"
 

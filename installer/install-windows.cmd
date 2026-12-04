@@ -9,7 +9,7 @@ call "UXP\Install-2021.cmd"
 if errorlevel 1 goto failed
 call "CEP\Install-LayerOrganizer-CEP.cmd"
 if errorlevel 1 goto failed
-echo INSTALLED 0.10.0 - Restart Photoshop to open the panel.
+echo INSTALLED 0.10.1 - Restart Photoshop to open the panel.
 popd
 pause
 exit /b 0

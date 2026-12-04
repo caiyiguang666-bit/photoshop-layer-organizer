@@ -89,24 +89,24 @@ function createActionHost(ps, helpers) {
       selected:selected.targetLayersIDs.map(r=>r._id)};
   }
   const selectable = row => !row.locked && !row.background;
-  const select = (ids, docId) => ids.map((id,i) => Object.assign({_obj:'select',_target:[layerRef(id),docRef(docId)],makeVisible:false},
-    i ? {selectionModifier:{_enum:'selectionModifierType',_value:'addToSelection'}} : {}));
+  const select = (ids, docId, append = false) => ids.map((id,i) => Object.assign({_obj:'select',_target:[layerRef(id),docRef(docId)],makeVisible:false},
+    i || append ? {selectionModifier:{_enum:'selectionModifierType',_value:'addToSelection'}} : {}));
   // A write plan produces one command batch so API 1 can also make a single undo step.
-  async function edit(id, name, build, history = true) {
+  async function edit(id, name, build) {
     async function run(ctx) {
       const doc = await checkDoc(id), before = await snapshot(doc);
       const plan = await build(before,doc);
       if (!plan.commands.length) return plan.result;
       let ticket, prior, attempted = false;
-      if (history && ctx) ticket = await ctx.hostControl.suspendHistory({documentID:id,name});
-      if (history && !ctx) {
+      if (ctx) ticket = await ctx.hostControl.suspendHistory({documentID:id,name});
+      if (!ctx) {
         const [state] = await play([{_obj:'get',_target:[{_ref:'historyState',_property:'currentHistoryState'},docRef(id)]}]);
         prior = state.ID || state.historyStateID;
         if (!Number.isInteger(prior)) throw new Error('无法读取当前历史记录，请重新打开文档后再试。');
       }
       try {
         await checkDoc(id); attempted = true;
-        await play(plan.commands, history && !ctx ? {historyStateInfo:{name,target:docRef(id)}} : {});
+        await play(plan.commands, !ctx ? {historyStateInfo:{name,target:docRef(id)}} : {});
         const result = plan.verify ? await plan.verify(await snapshot(await checkDoc(id))) : plan.result;
         if (ticket !== undefined) await ctx.hostControl.resumeHistory(ticket,true);
         return result;
@@ -127,15 +127,45 @@ function createActionHost(ps, helpers) {
     const [r] = await action.batchPlay([{_obj:'get',_target:[{_property:'selection'},docRef(doc.id)]}],{});
     return bounds(r.selection);
   }
-  async function pick(id, ids, frame) {
-    return edit(id,'选中图层', before => {
-      const allowed = new Set((frame ? helpers.makeFramePlan(before,frame).hits : before.rows.filter(selectable)).map(r=>r.id));
-      if (!ids.length || ids.some(k=>!allowed.has(k))) throw new Error('部分图层已锁定或移出范围，请重新扫描。');
-      return {commands:select(ids,id),verify(after) {
-        if (after.selected.length !== ids.length || ids.some(k=>after.selected.indexOf(k)<0)) throw new Error('Photoshop 未选中所有勾选层。');
-        return ids.length;
-      }};
-    },false);
+  async function selectAllIds(docId, ids) {
+    // Start a fresh selection once. Every later batch appends to that selection.
+    const size = 128;
+    for (let start = 0; start < ids.length; start += size) {
+      await checkDoc(docId);
+      await play(select(ids.slice(start, start + size), docId, start > 0));
+    }
+  }
+
+  async function pick(id, requested) {
+    async function run() {
+      const doc = await checkDoc(id);
+      const before = await snapshot(doc);
+      let ids = requested, hits, frame;
+      if (requested === undefined) {
+        frame = await selectionBounds(doc);
+        if (!frame) throw new Error('请先在画布上框选区域。');
+        hits = helpers.frameHitsFor(before, frame);
+        ids = hits.map(layer => layer.id);
+        if (!ids.length) throw new Error('当前选框内没有可选图层，请重新扫描。');
+      } else {
+        const allowed = new Set(before.rows.filter(selectable).map(layer => layer.id));
+        if (!ids.length || ids.some(k => !allowed.has(k))) throw new Error('部分图层已锁定或已移除，请重新读取。');
+      }
+      try {
+        await selectAllIds(id, ids);
+        const [result] = await play([{_obj:'get',_target:[{_property:'targetLayersIDs'},docRef(id)]}]);
+        const actual = new Set(result.targetLayersIDs.map(ref => ref._id));
+        if (actual.size !== ids.length || ids.some(k => !actual.has(k))) throw new Error('Photoshop 返回的选中图层与清单不一致。');
+      } catch (error) {
+        if (((await current()) || {}).id === id) {
+          if (before.selected.length) await selectAllIds(id, before.selected);
+          else await play([{_obj:'selectNoLayers',_target:[Object.assign({_ref:'layer'},ordinal),docRef(id)]}]);
+        }
+        throw error;
+      }
+      return requested === undefined ? {snapshot:before,frame,hits} : ids.length;
+    }
+    return modern ? core.executeAsModal(run,{commandName:'选中图层'}) : run();
   }
   function renameView(s) {
     const selected = new Set(s.selected);
@@ -250,6 +280,6 @@ function createActionHost(ps, helpers) {
     return modern ? core.executeAsModal(locate,{commandName:'定位新组'}) : locate();
   }
   return {current,snapshot,selectionBounds,renameLayers,renameSelection,commit,pick,setLock,deleteEmpty,locateGroup,
-    selectLayers:(id,layers,frame)=>pick(id,layers.map(r=>r.id),frame),preview:helpers.preview};
+    selectLayers:id=>pick(id),preview:helpers.preview};
 }
 module.exports = createActionHost;

@@ -134,12 +134,13 @@ $.global.LayerOrganizerPanel = (function () {
             return view;
         },
         selectFrame:function (args) {
-            var doc = checked(scanState, args[0]), hits = scanState.hits;
-            if (!hits.length) throw new Error("请先扫描矩形选区。");
-            var fresh = core.scan(doc, "frame").hits;
-            if (fresh.join(",") !== hits.join(",")) throw new Error("框内图层已变化，请重新扫描。");
-            core.selectChecked(doc, hits);
-            return namesFor(doc);
+            var doc = checked(scanState, args[0]);
+            var fresh = core.scan(doc, "frame");
+            if (!fresh.hits.length) throw new Error("当前选框内没有可选图层，请重新扫描。");
+            var count = core.selectChecked(doc, fresh.hits);
+            var changed = fresh.hits.join(",") !== scanState.hits.join(",");
+            if (changed) scanState = {token:++nextToken,docId:doc.id,plans:fresh.plans,hits:fresh.hits,created:null};
+            return {naming:namesFor(doc),count:count,grouping:changed ? scanView(doc) : null};
         },
         group:function (args) {
             var doc = checked(scanState, args[0]), chosen = [], indexes = {};
@@ -190,7 +191,7 @@ $.global.LayerOrganizerPanel = (function () {
         }
     };
     return {
-        version:"0.10.0",
+        version:"0.10.1",
         request:function (command, payload) {
             try {
                 if (!Object.prototype.hasOwnProperty.call(commands, command)) throw new Error("未知的操作。");

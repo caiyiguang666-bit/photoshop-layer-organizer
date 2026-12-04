@@ -113,20 +113,28 @@ var LayerOrganizerCompat = (function () {
                 var active = selectedIds(doc);
                 for (var j = 0; j < active.length; j++) chosen[key(active[j])] = true;
             }
-            function collect(parent) {
+            function collect(parent, allowGrouping) {
                 var rows = [];
                 containers.push(rows);
                 for (var i = 0; i < parent.layers.length; i++) {
-                    var layer = parent.layers[i], movable = isMovable(layer), clipped = isClipped(layer);
+                    var layer = parent.layers[i], movable = allowGrouping && isMovable(layer), clipped = isClipped(layer);
                     var b = null, label = "";
                     if (movable && mode !== "selected") {
                         b = layerBounds(layer);
+                    }
+                    if (mode === "frame" && layer.typename === "ArtLayer") {
+                        var extent = null;
+                        try { extent = bounds(layer.bounds); } catch (unsupported) {}
+                        if (overlap(extent || b || layerBounds(layer), frame) > 0) hits.push(idOf(layer));
                     }
                     if (movable && layer.kind === LayerKind.TEXT) {
                         try { label = trim(layer.textItem.contents.replace(/\s+/g, " ")).slice(0, 26); } catch (unavailableText) {}
                     }
                     rows.push({id: idOf(layer), name: layer.name, valid: movable && !clipped, clipped: clipped, b: b, label: label, layer: layer});
-                    if (layer.typename === "LayerSet" && layer.visible && !layer.allLocked && !clipped) collect(layer);
+                    if (layer.typename === "LayerSet" && !layer.allLocked) {
+                        var groupChildren = allowGrouping && layer.visible && !clipped;
+                        if (mode === "frame" || groupChildren) collect(layer, groupChildren);
+                    }
                 }
                 for (var k = 0; k < rows.length - 1; k++) if (rows[k].clipped) rows[k + 1].valid = false;
             }
@@ -137,7 +145,7 @@ var LayerOrganizerCompat = (function () {
                 var n = suggestions.length + 1;
                 suggestions.push({members: members, parent: members[0].layer.parent, name: name || "图层组 " + (n < 10 ? "0" : "") + n, reason: reason});
             }
-            collect(doc);
+            collect(doc, true);
             var documentArea = doc.width.as("px") * doc.height.as("px");
             for (var c = 0; c < containers.length; c++) {
                 var rows = containers[c], start = -1, i;
@@ -172,7 +180,6 @@ var LayerOrganizerCompat = (function () {
                     var inScope = row && row.valid && (mode === "frame" ? area(row.b) > 0 && overlap(row.b, frame) >= area(row.b) * 0.85 : chosen[key(row.id)]);
                     if (inScope) {
                         if (start < 0) start = i;
-                        if (mode === "frame") hits.push(row.id);
                     } else if (start >= 0) {
                         add(rows, start, i, mode === "frame" ? "框内相邻图层" : "相邻选中图层");
                         start = -1;
@@ -660,7 +667,10 @@ var LayerOrganizerCompat = (function () {
             say(removed ? "已删除 " + removed + " 个空白图层。Ctrl+Z 可撤销。" : "已选中 " + count + " 层。");
         });
         selectFrame.onClick = guard(function () {
-            selectChecked(doc, scan.hits);
+            var fresh = scanDocument(doc, "frame");
+            if (!fresh.hits.length) throw new Error("当前选框内没有可选图层，请重新扫描。");
+            selectChecked(doc, fresh.hits);
+            if (!same(fresh.hits, scan.hits)) { scan = fresh; showGroups(); }
             readNames();
             say("已选中框内 " + scan.hits.length + " 层，可预览命名。");
         });
