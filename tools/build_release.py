@@ -25,11 +25,8 @@ def build(output_dir):
     }
     template = (ROOT / "installer/windows.cmd.in").read_text(encoding="utf-8")
     output_dir.mkdir(parents=True, exist_ok=True)
-    output = output_dir / f"Photoshop-Layer-Organizer-v{version}-Windows.zip"
-    cep = output_dir / f"Photoshop-Layer-Organizer-v{version}-CEP-2018-2020-Windows.zip"
-    if not cep.exists():
-        raise ValueError("先运行 build_cep_release.py 生成同版本的签名 CEP 包。")
-    expected = {"main.js", "actions.js", "manifest.json", "index.html", "styles.css",
+    output = output_dir / f"Photoshop-Layer-Organizer-v{version}-UXP-Windows.zip"
+    expected = {"main.js", "actions.js", "panel.js", "model.js", "manifest.json", "index.html", "styles.css",
                 *[f"icons/{name}{scale}.png" for name in ("panel-dark","panel-light","plugin") for scale in ("","@2x")]}
     if set(files) != expected:
         raise ValueError("安装文件不完整。")
@@ -50,11 +47,8 @@ def build(output_dir):
             script = template.replace("@PLUGIN_VERSION@",version).replace("@PLUGIN_ID@",target["id"]).replace("@DESTINATION@",folder)
             script += "\n".join(textwrap.wrap(base64.b64encode(payload.getvalue()).decode("ascii"),76)) + "\n"
             package.writestr(f"UXP/Install-{family}.cmd",script.replace("\n","\r\n").encode("utf-8"))
-        with zipfile.ZipFile(cep) as signed:
-            for name in ("Install-LayerOrganizer-CEP.cmd","LayerOrganizerCEP.zxp","LayerOrganizer-2018-2023.jsx"):
-                package.writestr("CEP/"+name,signed.read(name))
         entry = (ROOT / "installer/install-windows.cmd").read_text(encoding="utf-8")
-        package.writestr("Install-Windows.cmd",entry.replace("\n","\r\n").encode("ascii"))
+        package.writestr("Install-Windows.cmd",entry.replace("@VERSION@",version).replace("\n","\r\n").encode("ascii"))
         package.writestr("README.txt",(ROOT / "installer/README-Windows.txt").read_text(encoding="utf-8").encode("utf-8-sig"))
     temp.replace(output)
     return output

@@ -7,7 +7,7 @@ function createActionHost(ps, helpers) {
   const layerRef = id => ({ _ref: 'layer', _id: id });
   const props = ['layerID','name','layerSection','layerKind','visible','background','group','layerLocking',
     'bounds','boundsNoEffects','boundsNoMask','hasUserMask','hasVectorMask','hasFilterMask','layerEffects','mode'];
-  const movable = new Set([1,3,4,5,9,10,11]);
+  const rules = require('./model.js');
   async function current() {
     if (!app.documents.length) return null;
     const doc = app.activeDocument;
@@ -71,9 +71,8 @@ function createActionHost(ps, helpers) {
       const locked = selfLocked || parent.locked;
       const record = {id:d.layerID,name:d.name,path:path.join(' / '),parents:parent.parents,depth:stack.length-1,
         group:folder,selfLocked,fullyLocked:locks.protectAll === true,inherited:parent.locked,locked,visible,
-        movable:!folder && !parent.unsafe && movable.has(d.layerKind),text:d.layerKind === 3, label:d.layerKind === 3 ? d.name.slice(0,26) : '',
+        kind:d.layerKind, hasEffects:!!d.layerEffects,blend:d.mode && d.mode._value,
         clipped,background:!!d.background,bounds:bounds(d.boundsNoEffects || d.bounds),effectBounds:bounds(d.bounds),
-        plainStack:!parent.unsafe && movable.has(d.layerKind) && visible && !!d.mode && d.mode._value === 'normal',
         empty:!folder && d.layerKind === 1 && visible && !locked && !parent.unsafe && !clipChain && !d.background &&
           !d.hasUserMask && !d.hasVectorMask && !d.hasFilterMask && !d.layerEffects && zero(d.bounds) &&
           (!d.boundsNoMask || zero(d.boundsNoMask)) && (!d.boundsNoEffects || zero(d.boundsNoEffects))};
@@ -136,21 +135,23 @@ function createActionHost(ps, helpers) {
     }
   }
 
-  async function pick(id, requested) {
+  async function validateScope(doc, snapshot, requested, scope, inputIds, shownFrame, manualPending) {
+    if (scope === 'frame') {
+      snapshot.frame = await selectionBounds(doc);
+      if (!snapshot.frame || !shownFrame || ['left','top','right','bottom'].some(k=>snapshot.frame[k]!==shownFrame[k]))
+        throw new Error('画布选区已变化，请再次点击「画布框选」。');
+    }
+    const approved = new Set(manualPending);
+    const allowed = new Set(rules.readRows(snapshot,scope,inputIds)
+      .filter(row=>!row.disabled && (!row.pending || approved.has(row.id))).map(row=>row.id));
+    if (!requested.length || requested.some(id=>!allowed.has(id)))
+      throw new Error('图层清单已变化，请重新读取。');
+  }
+  async function pick(id, ids, scope, inputIds, shownFrame, manualPending) {
     async function run() {
       const doc = await checkDoc(id);
       const before = await snapshot(doc);
-      let ids = requested, hits, frame;
-      if (requested === undefined) {
-        frame = await selectionBounds(doc);
-        if (!frame) throw new Error('请先在画布上框选区域。');
-        hits = helpers.frameHitsFor(before, frame);
-        ids = hits.map(layer => layer.id);
-        if (!ids.length) throw new Error('当前选框内没有可选图层，请重新扫描。');
-      } else {
-        const allowed = new Set(before.rows.filter(selectable).map(layer => layer.id));
-        if (!ids.length || ids.some(k => !allowed.has(k))) throw new Error('部分图层已锁定或已移除，请重新读取。');
-      }
+      await validateScope(doc,before,ids,scope,inputIds,shownFrame,manualPending);
       try {
         await selectAllIds(id, ids);
         const [result] = await play([{_obj:'get',_target:[{_property:'targetLayersIDs'},docRef(id)]}]);
@@ -163,7 +164,7 @@ function createActionHost(ps, helpers) {
         }
         throw error;
       }
-      return requested === undefined ? {snapshot:before,frame,hits} : ids.length;
+      return ids.length;
     }
     return modern ? core.executeAsModal(run,{commandName:'选中图层'}) : run();
   }
@@ -207,61 +208,47 @@ function createActionHost(ps, helpers) {
   function deleteEmpty(id,rows) {
     return edit(id,'删除勾选的空白图层', before => {
       for (const row of rows) {
-        if (!before.rows.some(r=>r.id===row.id && r.empty && r.path===row.path && helpers.sameItems(r.parents,row.parents)))
+        if (!before.rows.some(r=>r.id===row.id && r.empty && r.path===row.path && rules.sameItems(r.parents,row.parents)))
           throw new Error('空白图层的内容、位置或锁定状态已变化，请重新扫描。');
       }
       const remove = new Set(rows.map(r=>r.id));
       const remaining = before.rows.filter(r=>!remove.has(r.id)).map(r=>r.id);
       if (!remaining.length) throw new Error('Photoshop 需要至少保留一个图层，请取消勾选一层。');
       return {commands:rows.map(r=>({_obj:'delete',_target:[layerRef(r.id),docRef(id)]})),result:0,verify(after) {
-        if (!helpers.sameItems(remaining,after.rows.map(r=>r.id))) throw new Error('删除结果与勾选清单不一致。');
+        if (!rules.sameItems(remaining,after.rows.map(r=>r.id))) throw new Error('删除结果与勾选清单不一致。');
         return rows.length;
       }};
     });
   }
-  async function commit(id,plans) {
-    return edit(id,'整理图层', async (before,doc) => {
-      const byParent=new Map(before.containers.map(c=>[c.parent,c.layers]));
-      const used=new Map(), claimed=new Set(), groups=[], commands=[];
-      for (const plan of plans) {
-        const layers=byParent.get(plan.parent)||[];
-        const start=plan.frame ? helpers.locateFrameGroup(layers,plan) : helpers.locateRun(layers,plan.layers);
-        const ids=plan.layers.map(r=>r.id), blocked=helpers.clippingChain(layers);
-        if (ids.some(k=>claimed.has(k) || !helpers.eligible(layers.find(r=>r.id===k),blocked))) throw new Error('分组内的图层已变化，请重新扫描。');
-        ids.forEach(k=>claimed.add(k));
-        if (!used.has(plan.parent)) used.set(plan.parent,new Set(layers.map(r=>r.name)));
-        const names=used.get(plan.parent), base=plan.name.trim().slice(0,64)||'图层组';
-        let name=base; for (let n=2;names.has(name);n++) name=base+' '+n;
-        names.add(name);
-        commands.push(...select(ids,id),{_obj:'make',_target:[{_ref:'layerSection'}],
-          from:Object.assign({_ref:'layer'},ordinal),using:{_obj:'layerSection',name}});
-        if (plan.locked) commands.push(lockCommand([Object.assign({_ref:'layer'},ordinal),docRef(id)],true));
-        groups.push({parent:plan.parent,start,ids,name,locked:!!plan.locked});
-      }
-      const signature=await helpers.signature(doc);
+  async function group(id, requested, title, locked, context) {
+    return edit(id,'整理图层',async (before,doc)=>{
+      const name=title.trim();
+      if (!name || /[\u0000-\u001f\u007f]/.test(name)) throw new Error('请输入有效组名。');
+      await validateScope(doc,before,requested,context.scope,context.inputIds,context.frame,context.manualPending);
+      const plan=rules.groupPlan(before,new Set(requested));
+      if (plan.parent!==context.parent) throw new Error('图层所在的文件夹已变化，请重新读取。');
+      if (plan.reason || !rules.sameItems(plan.ids,requested)) throw new Error(plan.reason || '图层或顺序已变化，请刷新。');
+      const commands=select(plan.ids,id);
+      commands.push({_obj:'make',_target:[{_ref:'layerSection'}],from:Object.assign({_ref:'layer'},ordinal),
+        using:{_obj:'layerSection',name}});
+      if (locked) commands.push(lockCommand([Object.assign({_ref:'layer'},ordinal),docRef(id)],true));
+      const original=await helpers.signature(doc);
       return {commands,verify:async after=>{
-        const made=[];
-        for (const g of groups) {
-          const children=after.containers.find(c=>helpers.sameItems(c.layers.map(r=>r.id),g.ids));
-          const row=children && after.rows.find(r=>r.id===children.parent);
-          const siblings=after.containers.find(c=>c.parent===g.parent);
-          if (!row || row.name!==g.name || row.fullyLocked!==g.locked || !siblings || !siblings.layers.includes(row))
-            throw new Error('分组结果已变化，已撤回。');
-          made.push({id:row.id,name:g.name,locked:g.locked});
-        }
-        for (const [parent,layers] of byParent) {
-          const replacements=new Map();
-          groups.forEach((g,i)=>{if(g.parent===parent) replacements.set(g.ids[0],made[i].id);});
-          if (!replacements.size) continue;
-          const expected=layers.filter(r=>!claimed.has(r.id)||replacements.has(r.id)).map(r=>replacements.get(r.id)||r.id);
-          if (!helpers.sameItems(expected,after.containers.find(c=>c.parent===parent).layers.map(r=>r.id))) throw new Error('堆叠顺序已变化，已撤回。');
-        }
-        if(signature) {
+        const children=after.containers.find(c=>rules.sameItems(c.layers.map(r=>r.id),plan.ids));
+        const folder=children && after.rows.find(r=>r.id===children.parent && r.group);
+        if(!folder || folder.name!==name || rules.parentOf(folder)!==plan.parent || folder.fullyLocked!==locked ||
+          (folder.blend && folder.blend!=='passThrough')) throw new Error('分组结果未通过校验，已撤回。');
+        const remaining=after.rows.filter(r=>r.id!==folder.id);
+        if(!rules.sameItems(before.rows.map(r=>r.id),remaining.map(r=>r.id)) ||
+          before.rows.some((r,i)=>r.clipped!==remaining[i].clipped ||
+            !rules.sameItems(r.parents,remaining[i].parents.filter(k=>k!==folder.id))))
+          throw new Error('堆叠顺序或剪切关系发生变化，已撤回。');
+        if(original) {
           const next=await helpers.signature(doc);
-          if(!next || !helpers.sameItems(signature.dimensions,next.dimensions) || !helpers.sameItems(signature.data,next.data))
-            throw new Error('检测到合成画面变化，已撤回。');
+          if(!next || !rules.sameItems(original.dimensions,next.dimensions) || !rules.sameItems(original.data,next.data))
+            throw new Error('合成外观发生变化，已撤回。');
         }
-        return {count:made.length,groups:made,verified:!!signature};
+        return {id:folder.id,name:folder.name,locked:folder.fullyLocked};
       }};
     });
   }
@@ -275,11 +262,13 @@ function createActionHost(ps, helpers) {
         expanded=true;
       } catch (_) { /* Some versions can only select the group. */ }
       await play(select([groupId],id));
+      const [actual] = await play([{_obj:'get',_target:[{_property:'targetLayersIDs'},docRef(id)]}]);
+      if (!actual.targetLayersIDs || actual.targetLayersIDs.length!==1 || actual.targetLayersIDs[0]._id!==groupId)
+        throw new Error('Photoshop 未确认选中新组，请重试。');
       return {name:row.name,expanded};
     }
     return modern ? core.executeAsModal(locate,{commandName:'定位新组'}) : locate();
   }
-  return {current,snapshot,selectionBounds,renameLayers,renameSelection,commit,pick,setLock,deleteEmpty,locateGroup,
-    selectLayers:id=>pick(id),preview:helpers.preview};
+  return {current,snapshot,selectionBounds,renameLayers,renameSelection,group,pick,setLock,deleteEmpty,locateGroup,preview:helpers.preview};
 }
 module.exports = createActionHost;

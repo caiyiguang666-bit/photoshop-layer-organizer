@@ -5,9 +5,7 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
-const source = read('LayerOrganizerUXP/main.js');
-const rules = vm.createContext({});
-vm.runInContext(source.slice(0, source.indexOf('function createPhotoshopHost')), rules);
+const rules = require('../LayerOrganizerUXP/model.js');
 
 const pixel = n => ({as: () => n});
 const box = (left, right) => ({left, top:0, right, bottom:20});
@@ -37,7 +35,11 @@ function descriptors(nodes) {
 
 async function checkUxp(major) {
   const doc={id:140,name:'fixture',width:500,height:200};
-  let selected=[3], failBatch=false, region=frame;
+  let selected=[3], failBatch=false, region=box(0,85);
+  const many=Array.from({length:510},(_,i)=>({id:i+1000,box:box(0,100)}));
+  const tested=[{id:396,clipped:true},{id:395,clipped:true,box:box(-50,100)},{id:394,box:box(0,100)},
+    {id:2,box:box(75,85)},{id:3,box:box(1,101)},{id:4,box:box(1,1)},
+    {id:5,children:[{id:6,box:box(0,100)}],locked:true},{id:7,children:many}];
   const batches=[];
   const ps={app:{version:major+'.0',documents:[doc],activeDocument:doc},
     core:{executeAsModal(fn){assert.ok(major>=23);return fn({});}},
@@ -49,7 +51,7 @@ async function checkUxp(major) {
         }
       }
       return commands.map(c=>{
-        if(c._obj==='multiGet')return {list:descriptors(fixture).reverse()};
+        if(c._obj==='multiGet')return {list:descriptors(tested).reverse()};
         const first=c._target[0];
         if(c._obj==='select') {
           selected=c.selectionModifier ? selected.concat(first._id) : [first._id];return {};
@@ -58,26 +60,31 @@ async function checkUxp(major) {
         assert.ok(first._property in props);return {[first._property]:props[first._property]};
       });
     }}};
-  const host=require('../LayerOrganizerUXP/actions.js')(ps,{frameHitsFor:rules.frameHitsFor});
-  const scanned=rules.makeFramePlan(await host.snapshot(doc),frame);
-  assert.deepEqual(Array.from(scanned.hits,r=>r.id),expected);
-  assert.equal(scanned.plans.length,0);
+  const host=require('../LayerOrganizerUXP/actions.js')(ps,{});
+  const snap=await host.snapshot(doc);snap.frame=region;
+  const rows=rules.readRows(snap,'frame');
+  const ids=rows.filter(r=>!r.pending && !r.disabled).map(r=>r.id);
+  assert.equal(ids.length,513);
+  assert.deepEqual(ids,[395,394,2,...many.map(r=>r.id)]);
+  assert.equal(rows.find(r=>r.id===396).pending,true);
+  assert.equal(rows.find(r=>r.id===395).effective.left,0);
+  assert.ok(rows.find(r=>r.id===6).disabled);
+  assert.ok(!rows.some(r=>r.id===3),'84 percent is below the threshold');
+  assert.deepEqual(rules.groupPlan(snap,new Set([395,394])).missing,[396]);
+  assert.deepEqual(rules.groupPlan(snap,new Set([396,395,394])).ids,[396,395,394]);
+  assert.equal(rules.groupPlan(snap,new Set([396,395,394])).reason,'');
   failBatch=true;
-  await assert.rejects(host.selectLayers(doc.id),/interrupted/);
+  await assert.rejects(host.pick(doc.id,ids,'frame',[],region),/interrupted/);
   assert.deepEqual(selected,[3]);
   batches.length=0;
-  const result=await host.selectLayers(doc.id);
-  assert.equal(result.hits.length,513);
-  assert.deepEqual(selected,expected);
-  const after=await host.snapshot(doc);
-  const clipped=after.rows.find(layer=>layer.id===395);
-  assert.ok(clipped.clipped);
-  assert.equal(after.rows[after.rows.indexOf(clipped)+1].id,394);
-  assert.equal(after.rows.find(layer=>layer.id===394).effectBounds.left,9);
+  assert.equal(await host.pick(doc.id,ids,'frame',[],region),513);
+  assert.deepEqual(selected,ids);
   assert.ok(batches.length>1 && batches.reduce((n,k)=>n+k,0)===513);
-  region=box(11,12);
-  await host.selectLayers(doc.id);
-  assert.ok(selected.includes(3),'select uses the current canvas marquee');
+  await assert.rejects(host.pick(doc.id,[396,394],'frame',[],region),/清单已变化/);
+  await host.pick(doc.id,[396,394],'frame',[],region,[396]);
+  assert.deepEqual(selected,[396,394]);
+  const oldFrame=region;region=box(101,120);
+  await assert.rejects(host.pick(doc.id,ids,'frame',[],oldFrame),/选区已变化/);
 }
 
 function checkJsx() {
@@ -114,5 +121,5 @@ function checkJsx() {
 (async()=>{
   checkJsx();
   for(const major of [22,23,24]) await checkUxp(major);
-  console.log('PASS: 513 intersections including clipped 395 and stroked base 394, protected folders, edge contact, changed marquee and batch rollback');
+  console.log('PASS: 513 confirmed picks at 85%, 84% excluded, manual pending clip, folder locks, verified selection and rollback on API 1/2; prior JSX selection preserved');
 })().catch(err=>{console.error(err);process.exitCode=1;});

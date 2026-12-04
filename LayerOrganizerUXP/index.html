@@ -1,65 +1,41 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <link rel="stylesheet" href="styles.css">
-</head>
+<head><meta charset="utf-8"><title>整理图层</title><link rel="stylesheet" href="styles.css"></head>
 <body>
-  <div id="organizer-root">
-    <div class="organizer">
-      <div class="heading">
-        <h1>整理图层</h1>
-        <p data-part="filename">当前 Photoshop 文档</p>
+<div id="panel">
+  <div class="header">
+    <div class="identity"><strong>整理图层</strong><span id="filename">当前文档</span></div>
+    <div class="tabs" role="tablist"><button id="layers-tab" role="tab" aria-selected="true">图层整理</button><button id="names-tab" role="tab" aria-selected="false">批量命名</button></div>
+  </div>
+  <div id="body-scroll">
+    <div id="organize">
+      <div class="scopes" aria-label="图层范围"><button id="all">整个文档</button><button id="selected">当前选中</button><button id="frame">画布框选</button></div>
+      <div class="preview">
+        <button id="preview-toggle" class="preview-title" aria-expanded="true"><strong>预览</strong><span id="preview-meta"></span><span id="preview-caret">▾</span></button>
+        <div id="stage"><div id="art"><img id="image" alt="文档合成预览"><div id="marquee"></div><div id="outline"></div></div><span id="stage-msg"></span></div>
       </div>
-      <div class="toolbar">
-        <button data-part="scan" type="button">扫描整张图</button>
-        <button data-part="selection" type="button">只整理选中层</button>
-        <button data-part="frame" type="button" style="display:none">按框选整理</button>
-        <button data-part="pick" type="button">多选图层</button>
+      <div id="blank-notice" class="notice"><span id="blank-caption"></span><button id="review">查看 ›</button></div>
+      <div class="tree">
+        <div class="tree-head"><input type="checkbox" id="check-all" aria-label="全选"><button id="all-label" class="flat">全选</button><span id="count"></span></div>
+        <div id="rows"></div>
+        <div id="list-hint" class="hint"></div>
       </div>
-      <div data-part="picker" class="candidate" style="display:none"></div>
-      <div data-part="empty" class="candidate" style="display:none"></div>
-      <div class="preview" data-part="preview"><div class="canvas" data-part="canvas"></div></div>
-      <div class="summary" data-part="summary">扫描后可在这里查看建议分组。</div>
-      <div class="groups" data-part="groups"></div>
-      <div class="footer">
-        <p data-part="status" role="status">点击建议组，在预览中查看对应位置。</p>
-        <button class="secondary" data-part="select-hits" type="button" style="display:none">选中框内图层</button>
-        <button class="primary" data-part="apply" type="button" disabled>应用所选分组</button>
+      <div id="selection-info" class="hint"></div>
+      <div class="group-line"><input id="group-name" type="text" placeholder="新组名称" value="图层组" aria-label="新组名称"><button id="group-lock" class="lock" aria-label="建组后锁定"></button></div>
+      <div id="group-hint" class="hint"></div><button id="missing" class="text-action">查看缺失图层</button>
+    </div>
+    <div id="naming" style="display:none">
+      <div class="read-row"><span id="read-count"></span><button id="read">读取当前选中</button></div>
+      <div class="scopes"><button id="standard">规范命名</button><button id="free">自由命名</button></div>
+      <div id="fields">
+        <div class="field-row"><label>文件缩写<input id="prefix" type="text" placeholder="ship"></label><label>起始代号<input id="code" type="text" value="01"></label></div>
+        <div class="field-row"><label>资源类型<sp-dropdown id="kind" aria-label="资源类型"></sp-dropdown></label><label>分隔符<sp-dropdown id="separator" aria-label="分隔符"></sp-dropdown></label></div>
       </div>
-
-      <div class="naming">
-        <button class="naming-toggle" type="button" data-naming="toggle" aria-expanded="false" aria-controls="naming-content">
-          <span>批量命名</span>
-          <span class="naming-indicator" data-naming="indicator" aria-hidden="true">展开</span>
-        </button>
-        <div class="naming-content" id="naming-content" data-naming="content" style="display:none">
-          <div class="mode-switch" aria-label="命名方式">
-            <button type="button" class="chosen" data-naming="standard" aria-pressed="true">规范命名</button>
-            <button type="button" data-naming="free" aria-pressed="false">自由命名</button>
-          </div>
-          <div class="rename-selection">
-            <button type="button" data-naming="reload">读取选中图层</button>
-            <span data-naming="count"></span>
-          </div>
-          <div class="name-fields" data-naming="fields">
-            <div class="name-line">
-              <label>文件缩写 <input type="text" data-naming="prefix" placeholder="wwmm" aria-label="文件缩写"></label>
-              <label>起始代号 <input type="text" data-naming="code" value="01" placeholder="02 或 A1" aria-label="起始编号或代号"></label>
-            </div>
-            <label><span>资源类型</span><sp-dropdown data-naming="kind" placeholder="icon · 非按钮图标" aria-label="资源类型"></sp-dropdown></label>
-            <label><span>分隔符</span><sp-dropdown data-naming="separator" placeholder="_ 下划线" aria-label="分隔符"></sp-dropdown></label>
-          </div>
-          <div class="summary" data-naming="example"></div>
-          <div class="rename-list" data-naming="rows"></div>
-          <div class="footer">
-            <p data-naming="status" role="status"></p>
-            <button class="primary" type="button" data-naming="apply" disabled>应用命名</button>
-          </div>
-        </div>
-      </div>
+      <div class="name-table"><div class="name-row name-head"><span>原名称</span><span>新名称</span></div><div id="name-rows"></div></div>
     </div>
   </div>
-  <script src="main.js"></script>
-</body>
-</html>
+  <div class="footer"><div id="status" role="status"></div><div class="actions"><button id="select-ps">在 PS 中选中</button><button id="create" class="primary">创建分组</button><button id="apply-names" class="primary" style="display:none">应用命名</button></div></div>
+  <div id="veil" style="display:none"><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title"><strong id="dialog-title"></strong><div id="dialog-rows"></div><div class="actions"><button id="cancel-dialog"></button><button id="confirm-dialog"></button></div></div></div>
+</div>
+<script src="main.js"></script>
+</body></html>

@@ -1,31 +1,19 @@
 # 整理图层
 
-用于 Adobe Photoshop 的图层整理工具。检查建议分组，建组后快速定位，并对选中图层批量命名。
+用于 Adobe Photoshop 的图层整理工具。按选框筛选图层，建组后快速定位，并对选中图层批量命名。
 
-## Windows 右侧停靠面板 v0.10.1
+## v0.11.0 · Photoshop 2021 起的增效工具
 
-[下载跨版本安装包](packages/Photoshop-Layer-Organizer-v0.10.1-Windows.zip)。完整解压后双击 Install-Windows.cmd。看到最后的 INSTALLED 0.10.1 后，保存工作并重启 Photoshop。安装器将插件写入 C 盘当前用户的 Adobe 目录，可以供多个 Photoshop 版本使用。
+[下载 Windows 安装包](packages/Photoshop-Layer-Organizer-v0.11.0-UXP-Windows.zip)。解压完整 ZIP，双击 Install-Windows.cmd。看到 INSTALLED 0.11.0 后，保存作品并重启 Photoshop，在「增效工具 → 整理图层」打开面板。Photoshop 2021（22.x）加载 API 1，2022 起加载 API 2。
 
-| Photoshop | 第一次打开 |
-| --- | --- |
-| CC 2018–2020（19.x–21.x） | 窗口 → 扩展功能 → 整理图层 |
-| 2021（22.x） | 增效工具 → 整理图层，加载 UXP API 1 面板 |
-| 2022 起（23.x 起，包括 2023 的 24.0 和 24.5） | 增效工具 → 整理图层，加载 UXP API 2 面板 |
+- **框选与预览**　在画布建立矩形选区，点「画布框选」。按每层有效边界计算，覆盖至少 85% 的层全部默认勾选，不设数量上限。点名称预览位置，点复选框筛选，「在 PS 中选中」提交勾选清单。
+- **剪切关系**　有边界的剪切层按与底层的交集判断。缺少独立范围且底层命中时显示「待核对」，可手动勾选。完整连续的剪切链可一起建组。
+- **保护与审核**　文件夹旁的小锁保护整棵子树。空白像素层默认保留，逐项勾选后才能删除。框选范围内的空白提醒按文档计数。
+- **命名与停靠**　批量命名位于单独页签。将面板标题拖到右侧栏，蓝色高亮出现后松手即可停靠。早期版本可用比例画布和边界预览。
 
-**固定到右侧图标栏**　按住「整理图层」面板标签，拖到右侧竖栏，看到蓝色高亮时松开。点击停靠栏顶部双箭头收起，以后单击整理图层图标即可展开。可以通过「窗口 → 工作区 → 新建工作区」保存位置，每个 Photoshop 版本首次使用时各停靠一次。
+[查看 360 px 宽的面板示例](docs/panel-v0.11.0.png)。
 
-「按框选整理」后点「选中框内图层」，会选中边界与当前选框有面积重叠的每个内容层。支持部分框住、隐藏层、剪贴层和跨组选择。插件不设命中层数上限。完全锁定的文件夹及其子层会跳过。建议建组仍单独检查堆叠与覆盖关系。
-
-「多选图层」默认勾选全部可选图层。点文件夹名称旁的小锁可将文件夹和子层排除，再次点击可解锁。扫描到空白像素层时，可以保留，也可以先勾选再删除。执行删除前会重新检查文档、图层内容和锁定状态。早期 UXP 版本使用图层位置框预览，提供 Imaging 接口的版本还能显示合成缩略图。
-
-Adobe 官方资料：[增效工具从 22.0 引入](https://helpx.adobe.com/cn/photoshop/kb/plugins.html) · [UXP 两种 API](https://developer.adobe.com/photoshop/uxp/2022/guides/uxp-guide/uxp-misc/manifest-v4/photoshop-manifest/) · [面板停靠方法](https://helpx.adobe.com/cn/photoshop/desktop/get-started/learn-the-basics/dock-undock-panels.html)。
-
-## 使用 UXP 面板
-
-- **整理**　扫描整张图、选中图层，或按画布上的矩形选区整理。检查建议组后再应用。
-- **定位**　建组后点「定位新组」，在 Photoshop 图层面板中选中该组。
-- **命名**　展开分组操作下方的「批量命名」。规范命名支持 `wwmm_icon02` 和 `role_tab_A1` 等编号格式，自由命名可逐层编辑。确认预览后再应用。
-- **滚动**　鼠标滚轮和右侧滚动条都可以翻动整个面板。
+Photoshop 2018–2020 可使用之前的 [v0.10.1 Windows 兼容包](packages/Photoshop-Layer-Organizer-v0.10.1-Windows.zip)，从「窗口 → 扩展功能」进入。
 
 ## 开发与发版
 
@@ -34,7 +22,6 @@ Adobe 官方资料：[增效工具从 22.0 引入](https://helpx.adobe.com/cn/ph
 发布新版前更新版本号和更新日志，在 Photoshop 中验证后，用 Python 3.9 或更新版本运行下列命令。ZIP 会写到 `dist/`。
 
 ```sh
-python tools/build_cep_release.py --signer <ZXPSignCmd.exe>
 python tools/build_release.py
 ```
 
