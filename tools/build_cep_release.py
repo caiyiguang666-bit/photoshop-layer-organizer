@@ -6,6 +6,7 @@ import secrets
 import subprocess
 import tempfile
 import zipfile
+from urllib.parse import unquote
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
@@ -13,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import padding
 from lxml import etree
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.9.1"
+VERSION = "0.10.0"
 COMPAT_SCRIPT = "LayerOrganizer-2018-2023.jsx"
 README = ROOT / "LayerOrganizerCEP" / "README-CEP.md"
 
@@ -50,7 +51,7 @@ def verify_signed_contents(archive):
     assert hashlib.sha256(canonical(manifest)).digest() == field(reference, "DigestValue")
     signed_paths = set()
     for item in manifest.findall("ds:Reference", namespace):
-        path = item.get("URI")
+        path = unquote(item.get("URI"))
         assert hashlib.sha256(archive.read(path)).digest() == field(item, "DigestValue")
         signed_paths.add(path)
     assert signed_paths == {name for name in archive.namelist()
@@ -68,6 +69,9 @@ def build(signer, output):
             target.parent.mkdir(parents=True, exist_ok=True)
             text = (ROOT / "LayerOrganizerCEP" / name).read_text(encoding="utf-8-sig")
             target.write_bytes(text.encode("utf-8"))
+        (panel / "icons").mkdir()
+        for icon in sorted((ROOT / "LayerOrganizerUXP/icons").glob("panel-*.png")):
+            (panel / "icons" / icon.name).write_bytes(icon.read_bytes())
         core = (ROOT / "LayerOrganizerJSX" / COMPAT_SCRIPT).read_text(encoding="utf-8-sig")
         bridge = (ROOT / "LayerOrganizerCEP/host/panel.jsx").read_text(encoding="utf-8-sig")
         include = f'#include "../../LayerOrganizerJSX/{COMPAT_SCRIPT}"'
@@ -94,7 +98,7 @@ def build(signer, output):
         installer = (ROOT / "installer/install-cep.cmd.in").read_text(encoding="utf-8")
         assert installer.count("@ZXP_SHA256@") == 1
         installer = installer.replace("@ZXP_SHA256@", digest).replace("@VERSION@", VERSION)
-        release = output / f"Photoshop-Layer-Organizer-v{VERSION}-CEP-2018-2023-Windows.zip"
+        release = output / f"Photoshop-Layer-Organizer-v{VERSION}-CEP-2018-2020-Windows.zip"
         with zipfile.ZipFile(release, "w", compression=zipfile.ZIP_DEFLATED) as package:
             package.write(zxp, zxp.name)
             package.writestr("Install-LayerOrganizer-CEP.cmd", installer.replace("\n","\r\n").encode("utf-8"))

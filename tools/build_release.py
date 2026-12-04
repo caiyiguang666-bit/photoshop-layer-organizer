@@ -23,40 +23,40 @@ def build(output_dir):
         path.relative_to(PLUGIN).as_posix(): path.read_bytes()
         for path in sorted(PLUGIN.rglob("*")) if path.is_file()
     }
-    if len(files) != 10 or any(
-        not re.fullmatch(r"index\.html|main\.js|manifest\.json|styles\.css|icons/[a-z0-9@-]+\.png", name)
-        for name in files
-    ):
-        raise ValueError("插件文件清单有变化，请同步检查 Windows 安装器。")
-
-    payload = io.BytesIO()
-    with zipfile.ZipFile(payload, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for name, data in files.items():
-            archive.writestr(name, data)
-
-    template = (ROOT / "installer" / "windows.cmd.in").read_text(encoding="utf-8")
-    if template.count("@PLUGIN_VERSION@") != 1 or template.count("@@LO_PAYLOAD@@") != 1:
-        raise ValueError("安装器模板缺少版本号或内嵌文件标记。")
-    script = template.replace("@PLUGIN_VERSION@", version)
-    script += "\n".join(textwrap.wrap(base64.b64encode(payload.getvalue()).decode("ascii"), 76)) + "\n"
-
+    template = (ROOT / "installer/windows.cmd.in").read_text(encoding="utf-8")
     output_dir.mkdir(parents=True, exist_ok=True)
-    output = output_dir / f"Photoshop-Layer-Organizer-UXP-v{version}-C-Drive.zip"
-    installer_name = f"Install-LayerOrganizer-{version}-C-Drive.cmd"
-    readme = (
-        f"整理图层 v{version}｜Windows C 盘安装版\n\n"
-        "保存当前 PSD 并退出 Photoshop。解压 ZIP 后双击 "
-        f"{installer_name}。\n"
-        f"看到 INSTALLED {version} 后重启 Photoshop，打开「增效工具 → 整理图层」。\n\n"
-        "面板右侧的滚动条可拖动，也可用鼠标滚轮。\n"
-        "展开分组操作下方的「批量命名」，可以预览并应用选中图层的新名称。\n"
-        "应用分组后，可通过「定位新组」在 Photoshop 图层面板里找到它。\n"
-    )
-    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as package:
-        package.writestr(installer_name, script.replace("\n", "\r\n").encode("utf-8"))
-        package.writestr("README-UXP.txt", readme.replace("\n", "\r\n").encode("utf-8-sig"))
-        for name, data in files.items():
-            package.writestr("LayerOrganizerUXP/" + name, data)
+    output = output_dir / f"Photoshop-Layer-Organizer-v{version}-Windows.zip"
+    cep = output_dir / f"Photoshop-Layer-Organizer-v{version}-CEP-2018-2020-Windows.zip"
+    if not cep.exists():
+        raise ValueError("先运行 build_cep_release.py 生成同版本的签名 CEP 包。")
+    expected = {"main.js", "actions.js", "manifest.json", "index.html", "styles.css",
+                *[f"icons/{name}{scale}.png" for name in ("panel-dark","panel-light","plugin") for scale in ("","@2x")]}
+    if set(files) != expected:
+        raise ValueError("安装文件不完整。")
+    temp = output.with_suffix(".tmp")
+    with zipfile.ZipFile(temp, "w", compression=zipfile.ZIP_DEFLATED) as package:
+        for legacy in (False, True):
+            family = "2021" if legacy else "2022plus"
+            folder = "LayerOrganizerUXP" + ("2021" if legacy else "")
+            target = dict(manifest)
+            if legacy:
+                target["id"] += ".ps22"
+                target["host"] = {"app":"PS","minVersion":"22.0.0","maxVersion":"22.99.99","data":{"apiVersion":1}}
+            files["manifest.json"] = json.dumps(target,ensure_ascii=False,indent=2).encode("utf-8")
+            payload = io.BytesIO()
+            with zipfile.ZipFile(payload,"w",compression=zipfile.ZIP_DEFLATED) as archive:
+                for name, data in files.items():
+                    archive.writestr(name,data)
+            script = template.replace("@PLUGIN_VERSION@",version).replace("@PLUGIN_ID@",target["id"]).replace("@DESTINATION@",folder)
+            script += "\n".join(textwrap.wrap(base64.b64encode(payload.getvalue()).decode("ascii"),76)) + "\n"
+            package.writestr(f"UXP/Install-{family}.cmd",script.replace("\n","\r\n").encode("utf-8"))
+        with zipfile.ZipFile(cep) as signed:
+            for name in ("Install-LayerOrganizer-CEP.cmd","LayerOrganizerCEP.zxp","LayerOrganizer-2018-2023.jsx"):
+                package.writestr("CEP/"+name,signed.read(name))
+        entry = (ROOT / "installer/install-windows.cmd").read_text(encoding="utf-8")
+        package.writestr("Install-Windows.cmd",entry.replace("\n","\r\n").encode("ascii"))
+        package.writestr("README.txt",(ROOT / "installer/README-Windows.txt").read_text(encoding="utf-8").encode("utf-8-sig"))
+    temp.replace(output)
     return output
 
 

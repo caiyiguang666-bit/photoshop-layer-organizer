@@ -1,53 +1,26 @@
 @echo off
 setlocal
 set "LO_INSTALLER_PATH=%~f0"
-set "LO_PHOTOSHOP_DIR=%~1"
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command "$raw=[IO.File]::ReadAllText($env:LO_INSTALLER_PATH); $parts=[regex]::Split($raw,'(?m)^@@LO_(SCRIPT|PAYLOAD)@@\r?$'); if ($parts.Length -ne 5) { throw 'INSTALL_FAILED: incomplete installer.' }; & ([ScriptBlock]::Create($parts[2])) -Payload $parts[4]"
 set "LO_INSTALL_RESULT=%errorlevel%"
 if not "%LO_INSTALL_RESULT%"=="0" echo Exit code: %LO_INSTALL_RESULT%
-pause
+if not defined LO_COMBINED_INSTALL pause
 exit /b %LO_INSTALL_RESULT%
 @@LO_SCRIPT@@
 param([Parameter(Mandatory=$true)][string]$Payload)
 
 $ErrorActionPreference = 'Stop'
-$folder = $env:LO_PHOTOSHOP_DIR
-if (-not $folder) {
-    $folder = 'C:\Program Files\Adobe\Adobe Photoshop 2023'
-}
-if (Test-Path -LiteralPath $folder -PathType Leaf) {
-    $exe = $folder
-} else {
-    $exe = Join-Path $folder 'Photoshop.exe'
-}
-if ([IO.Path]::GetFileName($exe) -ine 'Photoshop.exe' -or
-    -not (Test-Path -LiteralPath $exe -PathType Leaf)) {
-    Write-Host 'PHOTOSHOP_NOT_FOUND: specify the C: drive Photoshop.exe or its folder.'
-    exit 1
-}
-
-$photoshop = (Get-Item -LiteralPath $exe).FullName
-if ([IO.Path]::GetPathRoot($photoshop) -ine 'C:\') {
-    Write-Host 'PHOTOSHOP_NOT_ON_C: choose Photoshop on the C: drive.'
-    exit 1
-}
-
-$hostInfo = (Get-Item -LiteralPath $photoshop).VersionInfo
-$hostVersion = [Version]::new($hostInfo.FileMajorPart, $hostInfo.FileMinorPart, $hostInfo.FileBuildPart)
-if ($hostVersion -lt [Version]'24.5.0') {
-    Write-Host "PHOTOSHOP_TOO_OLD: found $hostVersion. Photoshop 24.5.0 or newer is required."
-    exit 1
-}
-
 $appData = $env:APPDATA
 if (-not $appData -or $appData -notmatch '^[Cc]:\\') {
     Write-Host 'APPDATA_NOT_ON_C: the current Windows account must have its roaming AppData on C:.'
     exit 1
 }
-$destination = Join-Path $appData 'Adobe\UXP\Plugins\External\LayerOrganizerUXP'
-Write-Host "Photoshop: $photoshop ($hostVersion)"
+$destination = Join-Path $appData 'Adobe\UXP\Plugins\External\@DESTINATION@'
 Write-Host "Plug-in folder: $destination"
 
+$root = Split-Path -Parent $destination
+[void][IO.Directory]::CreateDirectory($root)
+$lock = [IO.File]::Open((Join-Path $root '.layerorganizer.install.lock'),'OpenOrCreate','ReadWrite','None')
 $written = New-Object 'System.Collections.Generic.List[string]'
 $backup = @{}
 try {
@@ -57,7 +30,7 @@ try {
     $files = @{}
     try {
         foreach ($item in $archive.Entries) {
-            if ($item.FullName -cnotmatch '\A(index\.html|main\.js|manifest\.json|styles\.css|icons/[a-z0-9@-]+\.png)\z' -or $files.ContainsKey($item.FullName)) {
+            if ($item.FullName -cnotmatch '\A(index\.html|main\.js|actions\.js|manifest\.json|styles\.css|icons/[a-z0-9@-]+\.png)\z' -or $files.ContainsKey($item.FullName)) {
                 throw "Unexpected package entry $($item.FullName)."
             }
             $bytes = [IO.MemoryStream]::new()
@@ -68,7 +41,7 @@ try {
     } finally { $archive.Dispose() }
 
     $manifest = [Text.Encoding]::UTF8.GetString($files['manifest.json']) | ConvertFrom-Json
-    if ($files.Count -ne 10 -or $manifest.version -ne '@PLUGIN_VERSION@' -or $manifest.id -ne 'com.layerorganizer.photoshop.uxp' -or $manifest.main -ne 'index.html') {
+    if ($files.Count -ne 11 -or $manifest.version -ne '@PLUGIN_VERSION@' -or $manifest.id -ne '@PLUGIN_ID@' -or $manifest.main -ne 'index.html') {
         throw 'The plug-in package is incorrect or incomplete.'
     }
 
@@ -107,10 +80,10 @@ try {
         } catch { Write-Host "RESTORE_FAILED: $path" }
     }
     exit 1
-}
+} finally { $lock.Dispose() }
 
 Write-Host "INSTALLED $($manifest.version) - verified $($files.Count) files"
-Write-Host 'Fully exit and reopen Photoshop from C:, then open Plugins > Layer Organizer.'
+Write-Host 'Restart Photoshop and open Plugins > Layer Organizer.'
 exit 0
 
 @@LO_PAYLOAD@@

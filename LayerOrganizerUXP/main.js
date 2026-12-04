@@ -35,7 +35,7 @@ function eligible(layer, blocked) {
 }
 
 function groupName(layers, index) {
-  const label = layers.find(layer => layer.label)?.label;
+  const label = (layers.find(layer => layer.label) || {}).label;
   return label || `图层组 ${String(index + 1).padStart(2, '0')}`;
 }
 
@@ -158,111 +158,9 @@ function locateRun(container, layers) {
   return first;
 }
 
-function createPhotoshopHost(photoshop, scriptContext) {
-  const { app, constants, core, imaging, action } = photoshop;
-  const { LayerKind } = constants;
-  const movableKinds = new Set([LayerKind.NORMAL, LayerKind.TEXT, LayerKind.SMARTOBJECT,
-    LayerKind.SOLIDFILL, LayerKind.GRADIENTFILL, LayerKind.PATTERNFILL]);
-  const historyName = '整理图层';
-
-  function plainBounds(bounds) {
-    if (!bounds) return null;
-    return { left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom };
-  }
-
-  function snapshot(doc) {
-    const containers = [];
-    function walk(collection, parent) {
-      const records = [];
-      containers.push({ parent, layers: records });
-      for (const layer of Array.from(collection)) {
-        const kind = layer.kind;
-        const group = kind === LayerKind.GROUP;
-        const visible = layer.visible;
-        const locked = layer.locked;
-        const text = kind === LayerKind.TEXT;
-        let label = '';
-        if (text) {
-          try { label = (layer.textItem.contents || '').replace(/\s+/g, ' ').trim().slice(0, 26); } catch (_) { /* Older text APIs. */ }
-        }
-        const movable = movableKinds.has(kind);
-        records.push({ id: layer.id, name: layer.name, label, text, visible, locked, movable,
-          clipped: layer.isClippingMask, background: layer.isBackgroundLayer,
-          bounds: movable ? plainBounds(layer.boundsNoEffects) : null,
-          effectBounds: movable ? plainBounds(layer.bounds) : null,
-          plainStack: movable && visible && constants.BlendMode?.NORMAL !== undefined && layer.blendMode === constants.BlendMode.NORMAL });
-        if (group && visible && !locked && !layer.isClippingMask) walk(layer.layers, layer.id);
-      }
-    }
-    walk(doc.layers, null);
-    return { id: doc.id, name: doc.name, width: doc.width, height: doc.height, containers,
-      selected: Array.from(doc.activeLayers).map(layer => layer.id) };
-  }
-
-  function current() {
-    return app.documents.length ? app.activeDocument : null;
-  }
-
-  async function selectionBounds(doc) {
-    function decode(raw) {
-      if (!raw) return null;
-      const values = ['left', 'top', 'right', 'bottom'].map(side => raw[side]?._value ?? raw[side]);
-      const [left, top, right, bottom] = values;
-      return values.every(Number.isFinite) && right > left && bottom > top ? { left, top, right, bottom } : null;
-    }
-    if (doc.selection) return decode(doc.selection.bounds);
-    const [result] = await action.batchPlay([{ _obj: 'get',
-      _target: [{ _property: 'selection' }, { _ref: 'document', _enum: 'ordinal', _value: 'targetEnum' }],
-      _options: { dialogOptions: 'dontDisplay' } }], {});
-    if (current()?.id !== doc.id) throw new Error('当前文档已切换，请重新扫描。');
-    return decode(result?.selection);
-  }
-
-  function selectCommand(id, add = false) {
-    return { _obj: 'select', _target: [{ _ref: 'layer', _id: id }], makeVisible: false,
-      ...(add ? { selectionModifier: { _enum: 'selectionModifierType', _value: 'addToSelection' } } : {}),
-      _options: { dialogOptions: 'dontDisplay' } };
-  }
-
-  async function selectLayers(docId, layers, frame) {
-    async function select() {
-      const doc = current();
-      if (!doc || doc.id !== docId) throw new Error('当前文档已切换，请重新扫描。');
-      const ids = new Set(makeFramePlan(snapshot(doc), frame).hits.map(layer => layer.id));
-      if (layers.some(layer => !ids.has(layer.id))) throw new Error('框内图层已变化，请重新扫描框选。');
-      const commands = layers.map((layer, index) => selectCommand(layer.id, index > 0));
-      const results = await action.batchPlay(commands, {});
-      if (results.some(result => result._obj === 'error')) throw new Error('Photoshop 未能选中所有图层，请重新扫描。');
-      return commands.length;
-    }
-    return scriptContext ? select() : core.executeAsModal(select, { commandName: '选中框内图层' });
-  }
-
-  async function locateGroup(docId, groupId) {
-    async function locate() {
-      const doc = current();
-      if (!doc || doc.id !== docId) throw new Error('请切回刚刚建组的 Photoshop 文档。');
-      const group = indexLive(doc).get(groupId);
-      if (!group || group.kind !== LayerKind.GROUP) throw new Error('找不到这个组，可能已撤销、删除或合并。');
-
-      const ids = [group.id];
-      for (let parent = group.parent; parent?.kind === LayerKind.GROUP; parent = parent.parent) ids.unshift(parent.id);
-      let expanded = false;
-      try {
-        const results = await action.batchPlay(ids.map(id => ({ _obj: 'set',
-          _target: { _ref: [{ _property: 'layerSectionExpanded' }, { _ref: 'layer', _id: id }] },
-          to: true, _options: { dialogOptions: 'dontDisplay' } })), { continueOnError: true });
-        expanded = results.length === ids.length && results.every(result => result._obj !== 'error');
-      } catch (_) { /* The folder can still be selected if expansion is unavailable. */ }
-      const [result] = await action.batchPlay([selectCommand(group.id)], {});
-      if (result?._obj === 'error' || !Array.from(doc.activeLayers).some(layer => layer.id === group.id)) {
-        throw new Error('Photoshop 未能在图层面板选中这个组。');
-      }
-      return { name: group.name, expanded };
-    }
-    return scriptContext ? locate() : core.executeAsModal(locate, { commandName: '定位新组' });
-  }
-
+function createPhotoshopHost(photoshop) {
+  let imaging;
+  try { imaging = photoshop.imaging; } catch (_) { /* Optional on older hosts. */ }
   async function pixels(doc, limit, alpha) {
     const targetSize = doc.width >= doc.height ? { width: Math.min(doc.width, limit) } : { height: Math.min(doc.height, limit) };
     return imaging.getPixels({ documentID: doc.id, targetSize, colorSpace: 'RGB', componentSize: 8, applyAlpha: alpha });
@@ -299,141 +197,10 @@ function createPhotoshopHost(photoshop, scriptContext) {
     }
   }
 
-  function indexLive(doc) {
-    const index = new Map();
-    function walk(collection) {
-      for (const layer of Array.from(collection)) {
-        index.set(layer.id, layer);
-        if (layer.kind === LayerKind.GROUP) walk(layer.layers);
-      }
-    }
-    walk(doc.layers);
-    return index;
-  }
-
-  function renameSelection() {
-    const doc = current();
-    if (!doc) return null;
-    const selected = new Set(Array.from(doc.activeLayers).map(layer => layer.id));
-    const layers = Array.from(indexLive(doc).values())
-      .filter(layer => selected.has(layer.id) && !layer.isBackgroundLayer)
-      .map(layer => ({ id: layer.id, name: layer.name }));
-    return { docId: doc.id, layers };
-  }
-
-  async function renameLayers(selection, rows, unique) {
-    const name = '批量重命名图层';
-    async function mutate(context) {
-      const fresh = renameSelection();
-      if (!fresh || fresh.docId !== selection.docId || !sameItems(fresh.layers.map(layer => layer.id), rows.map(row => row.id)) ||
-          !sameItems(fresh.layers.map(layer => layer.name), rows.map(row => row.name))) {
-        throw new Error('图层选取、顺序或名称已变化，请重新读取选中图层。');
-      }
-
-      const changes = new Map(rows.filter(row => row.nextName !== row.name).map(row => [row.id, row.nextName]));
-      if (!changes.size) return 0;
-      const live = indexLive(current());
-      const finalCounts = new Map();
-      if (unique) {
-        for (const layer of live.values()) {
-          const key = (changes.get(layer.id) ?? layer.name).toLowerCase();
-          finalCounts.set(key, (finalCounts.get(key) ?? 0) + 1);
-        }
-      }
-      for (const nextName of changes.values()) {
-        if (!nextName.trim() || /[\u0000-\u001f\u007f]/.test(nextName)) throw new Error('图层名称需要有内容，并且不能包含换行或控制字符。');
-        if (unique && finalCounts.get(nextName.toLowerCase()) > 1) throw new Error(`名称「${nextName}」已被占用，请换一个起始代号。`);
-      }
-
-      const history = await context.hostControl.suspendHistory({ documentID: fresh.docId, name });
-      try {
-        for (const [id, nextName] of changes) {
-          const layer = live.get(id);
-          layer.name = nextName;
-          if (layer.name !== nextName) throw new Error(`Photoshop 未接受名称「${nextName}」。已撤回这次修改。`);
-        }
-        await context.hostControl.resumeHistory(history, true);
-      } catch (error) {
-        await context.hostControl.resumeHistory(history, false);
-        throw error;
-      }
-      return changes.size;
-    }
-    return scriptContext ? mutate(scriptContext) : core.executeAsModal(mutate, { commandName: name });
-  }
-
-  function uniqueName(name, siblings, group) {
-    const used = new Set(siblings.filter(layer => layer.id !== group.id).map(layer => layer.name));
-    const base = name.trim().slice(0, 64) || '图层组';
-    let next = base;
-    for (let index = 2; used.has(next); index += 1) next = `${base} ${index}`;
-    return next;
-  }
-
-  async function commit(docId, plans) {
-    async function mutate(context) {
-      const doc = current();
-      if (!doc || doc.id !== docId) throw new Error('当前文档已切换，请重新扫描。');
-      const fresh = new Map(snapshot(doc).containers.map(container => [container.parent, container.layers]));
-      for (const plan of plans) {
-        const layers = fresh.get(plan.parent) || [];
-        if (plan.frame) {
-          locateFrameGroup(layers, plan);
-          continue;
-        }
-        const index = locateRun(layers, plan.layers);
-        const blocked = clippingChain(layers);
-        if (layers.slice(index, index + plan.layers.length).some(layer => !eligible(layer, blocked))) {
-          throw new Error('图层状态已变化，请重新扫描。');
-        }
-      }
-      let before = null;
-      if (imaging) {
-        try { before = await signature(doc); } catch (error) { console.warn('Composite check unavailable', error); }
-      }
-      const history = await context.hostControl.suspendHistory({ documentID: docId, name: historyName });
-      const createdGroups = [];
-      try {
-        const live = indexLive(doc);
-        for (const plan of plans) {
-          const parent = plan.parent === null ? doc : live.get(plan.parent);
-          const layers = Array.from(parent.layers);
-          const start = layers.findIndex(layer => layer.id === plan.layers[0].id);
-          const ids = new Set(plan.layers.map(layer => layer.id));
-          const members = layers.filter(layer => ids.has(layer.id));
-          if (start < 0 || !sameItems(members.map(layer => layer.id), plan.layers.map(layer => layer.id))) {
-            throw new Error('图层顺序已变化，请重新扫描。');
-          }
-          const group = await doc.groupLayers(members);
-          const updated = Array.from(parent.layers);
-          const expected = layers.filter(layer => !ids.has(layer.id)).map(layer => layer.id);
-          expected.splice(start, 0, group.id);
-          if (!sameItems(updated.map(layer => layer.id), expected) ||
-              !sameItems(Array.from(group.layers).map(layer => layer.id), plan.layers.map(layer => layer.id))) {
-            throw new Error('Photoshop 返回的堆叠顺序有变化，已回退。');
-          }
-          group.name = uniqueName(plan.name, updated, group);
-          createdGroups.push({ id: group.id, name: group.name });
-        }
-        if (before) {
-          const after = await signature(doc);
-          if (!sameItems(before.dimensions, after.dimensions) || !sameItems(before.data, after.data)) {
-            throw new Error('检测到合成画面变化，已回退这次整理。');
-          }
-        }
-        await context.hostControl.resumeHistory(history, true);
-      } catch (error) {
-        await context.hostControl.resumeHistory(history, false);
-        throw error;
-      }
-      return { count: createdGroups.length, groups: createdGroups, verified: Boolean(before) };
-    }
-
-    return scriptContext ? mutate(scriptContext) : core.executeAsModal(mutate, { commandName: historyName });
-  }
-
-  return { current, snapshot, preview, commit, renameSelection, renameLayers,
-    ...(action ? { selectionBounds, selectLayers, locateGroup } : {}) };
+  return require('./actions.js')(photoshop, {preview, signature: async doc => {
+    if (!imaging || !imaging.getPixels) return null;
+    try { return await signature(doc); } catch (_) { return null; }
+  }, sameItems, makeFramePlan, locateFrameGroup, locateRun, clippingChain, eligible});
 }
 
 function mountOrganizer(root, host, selectionChanged) {
@@ -453,6 +220,9 @@ function mountOrganizer(root, host, selectionChanged) {
   let frame = null;
   let frameHits = [];
   let createdGroups = [];
+  let review = [];
+  let pickerOpen = false;
+  let picked = new Set();
   let active = -1;
   let busy = false;
 
@@ -477,6 +247,7 @@ function mountOrganizer(root, host, selectionChanged) {
 
   function refreshActions() {
     const count = plans.filter(plan => plan.included).length;
+    part('pick').disabled = busy;
     scanAll.disabled = busy;
     scanSelection.disabled = busy;
     scanFrame.disabled = busy;
@@ -531,7 +302,97 @@ function mountOrganizer(root, host, selectionChanged) {
     });
   }
 
+  function showChecks(panel, rows, checked, onChange) {
+    for (const layer of rows) {
+      const row = make('div','row');
+      row.style.paddingLeft = String(4 + Math.min(layer.depth,8) * 8) + 'px';
+      const box = make('input');
+      box.setAttribute('type','checkbox');
+      box.setAttribute('aria-label',layer.path);
+      box.disabled = busy || layer.locked || layer.background;
+      box.checked = !box.disabled && checked(layer);
+      box.addEventListener('change', () => onChange(layer,box.checked));
+      row.appendChild(box);
+      row.appendChild(make('span','group-label',layer.name));
+      if (layer.group) row.appendChild(folderLock(layer));
+      panel.appendChild(row);
+    }
+  }
+  async function runExtra(work) {
+    if (busy) return;
+    busy = true; render();
+    try { await work(); }
+    catch (error) { say(error.message || String(error),true); }
+    finally { busy=false; render(); }
+  }
+  function folderLock(row) {
+    const locked = !!(row.fullyLocked || row.locked);
+    const title = locked ? '解锁文件夹' : '锁定文件夹';
+    const control = button('folder-lock',locked ? '🔒' : '🔓', () => runExtra(async () => {
+      await host.setLock(snapshot.id,row.id,!locked);
+      const fresh = await host.snapshot(await host.current());
+      if (fresh.id !== snapshot.id) throw new Error('请重新扫描当前文档。');
+      snapshot=fresh;
+      plans=[]; frameHits=[]; review=[];
+      for (const member of fresh.rows) if (member.locked) picked.delete(member.id);
+      const created=createdGroups.find(g=>g.id===row.id);
+      if (created) created.locked=!locked;
+      selectionChanged(); say(locked ? '已解锁文件夹。' : '已锁定文件夹及其子层。');
+    }));
+    control.setAttribute('aria-label',title+' '+row.name);
+    control.setAttribute('title',title);
+    control.disabled=busy || row.inherited || (row.selfLocked && !row.fullyLocked);
+    return control;
+  }
+  function renderExtras() {
+    const picker=part('picker'), empty=part('empty');
+    picker.innerHTML=''; empty.innerHTML='';
+    picker.style.display=pickerOpen ? 'block' : 'none';
+    empty.style.display=review.length ? 'block' : 'none';
+    if (pickerOpen && snapshot) {
+      const allowed=snapshot.rows.filter(r=>!r.locked && !r.background);
+      const all=allowed.length>0 && allowed.every(r=>picked.has(r.id));
+      const toggle=button('',all ? '取消全选' : '全选',()=>{
+        picked=new Set(all ? [] : allowed.map(r=>r.id)); render();
+      });
+      toggle.disabled=busy; picker.appendChild(toggle);
+      showChecks(picker,snapshot.rows,r=>picked.has(r.id),(r,on)=>{
+        if(on) picked.add(r.id); else picked.delete(r.id);
+        render();
+      });
+      const applyPick=button('primary','在 Photoshop 中选中 '+picked.size+' 层',()=>runExtra(async()=>{
+        const n=await host.pick(snapshot.id,Array.from(picked));
+        const fresh=await host.snapshot(await host.current());
+        if (fresh.id!==snapshot.id) throw new Error('请重新扫描当前文档。');
+        snapshot=fresh; pickerOpen=false; plans=[]; frameHits=[]; createdGroups=[];
+        review=fresh.rows.filter(r=>r.empty && picked.has(r.id)).map(r=>({...r,chosen:true}));
+        selectionChanged(); say('已选中 '+n+' 层。');
+      }));
+      applyPick.disabled=busy || !picked.size; picker.appendChild(applyPick);
+    }
+    if (review.length) {
+      empty.appendChild(make('p','','发现 '+review.length+' 个空白像素层，要删除吗？'));
+      showChecks(empty,review,r=>r.chosen,(r,on)=>{r.chosen=on;render();});
+      const keep=button('','保留',()=>{review=[];render();});
+      const del=button('','删除勾选的空白层',()=>runExtra(async()=>{
+        const n=await host.deleteEmpty(snapshot.id,review.filter(r=>r.chosen));
+        review=[]; plans=[]; frameHits=[]; pickerOpen=false; createdGroups=[];
+        selectionChanged(); say('已删除 '+n+' 个空白层。Ctrl+Z 可撤销。');
+      }));
+      keep.disabled=busy; del.disabled=busy || !review.some(r=>r.chosen);
+      empty.appendChild(keep); empty.appendChild(del);
+    }
+  }
+  part('pick').addEventListener('click',()=>runExtra(async()=>{
+    if (pickerOpen) {pickerOpen=false; return;}
+    const doc=await host.current(); if(!doc) throw new Error('请先打开 PSD。');
+    snapshot=await host.snapshot(doc); plans=[]; frameHits=[]; frame=null; picture=null; createdGroups=[]; review=[];
+    part('filename').textContent=snapshot.name;
+    picked=new Set(snapshot.rows.filter(r=>!r.locked && !r.background).map(r=>r.id));
+    pickerOpen=true; summary.textContent='多选图层'; say('默认全选可选图层，取消勾选即可筛选。');
+  }));
   function render() {
+    renderExtras();
     groups.innerHTML = '';
     refreshActions();
     drawPreview();
@@ -539,6 +400,7 @@ function mountOrganizer(root, host, selectionChanged) {
       const card = make('div', 'candidate row created-group');
       const label = make('span', 'group-label', group.name);
       card.appendChild(label);
+      card.appendChild(folderLock(group));
       const locate = button('locate', '定位新组', async () => {
         if (busy) return;
         busy = true;
@@ -558,6 +420,7 @@ function mountOrganizer(root, host, selectionChanged) {
           refreshActions();
         }
       });
+      locate.disabled = busy || group.locked;
       locate.setAttribute('aria-label', `定位组 ${group.name}`);
       card.appendChild(locate);
       groups.appendChild(card);
@@ -583,6 +446,10 @@ function mountOrganizer(root, host, selectionChanged) {
         name.addEventListener('input', () => { plan.name = name.value; row.querySelector('.details').textContent = name.value || '图层组'; });
         expanded.appendChild(make('label', '', '分组名称'));
         expanded.appendChild(name);
+        const lock=button('folder-lock',plan.locked ? '🔒' : '🔓',()=>{plan.locked=!plan.locked;render();});
+        lock.setAttribute('aria-label','建组后锁定');
+        lock.setAttribute('aria-pressed',String(!!plan.locked));
+        expanded.appendChild(lock);
         expanded.appendChild(make('p', 'reason', plan.reason));
         plan.layers.forEach((layer, layerIndex) => {
           const member = make('div', 'member');
@@ -602,6 +469,7 @@ function mountOrganizer(root, host, selectionChanged) {
     if (busy) return;
     busy = true;
     plans = [];
+    review = []; pickerOpen = false;
     createdGroups = [];
     frame = null;
     frameHits = [];
@@ -620,6 +488,7 @@ function mountOrganizer(root, host, selectionChanged) {
       }
       snapshot = await host.snapshot(doc);
       part('filename').textContent = snapshot.name;
+      if (!useFrame) review = snapshot.rows.filter(r=>r.empty && (!selectedOnly || snapshot.selected.includes(r.id))).map(r=>({...r,chosen:true}));
       if (useFrame) {
         frame = await host.selectionBounds(doc);
         if (!frame) {
@@ -702,7 +571,7 @@ function mountOrganizer(root, host, selectionChanged) {
     }
   });
   function updateNames(docId, rows) {
-    if (snapshot?.id !== docId) return;
+    if ((snapshot || {}).id !== docId) return;
     const names = new Map(rows.map(row => [row.id, row.nextName]));
     for (const { layers } of snapshot.containers) {
       for (const layer of layers) {
@@ -747,7 +616,7 @@ function standardNames(count, fields) {
 }
 
 
-function mountNaming(root, host, namesChanged) {
+function mountNaming(root, host, namesChanged, lockChanged) {
   const part = key => root.querySelector(`[data-naming="${key}"]`);
   const separatorChoices = [['_', '_ 下划线'], ['-', '- 短横线'], ['.', '. 点号'], ['', '无分隔符']];
   const freeNames = new Map();
@@ -788,11 +657,11 @@ function mountNaming(root, host, namesChanged) {
   }
 
   function rowsForCurrentMode() {
-    const layers = selection?.layers || [];
+    const layers = (selection || {}).layers || [];
     if (!layers.length) return [];
     const names = mode === 'standard'
       ? standardNames(layers.length, { ...fields, prefix: part('prefix').value, code: part('code').value })
-      : layers.map(layer => freeNames.get(layer.id) ?? layer.name);
+      : layers.map(layer => freeNames.has(layer.id) ? freeNames.get(layer.id) : layer.name);
     return layers.map((layer, index) => ({ ...layer, nextName: names[index] }));
   }
 
@@ -806,7 +675,7 @@ function mountNaming(root, host, namesChanged) {
     part('fields').style.display = mode === 'standard' ? 'block' : 'none';
     const list = part('rows');
     list.innerHTML = '';
-    const layers = selection?.layers || [];
+    const layers = (selection || {}).layers || [];
     part('count').textContent = layers.length ? `已读取 ${layers.length} 层` : '未读取图层';
     part('example').textContent = mode === 'standard' ? '名称预览 · wwmm_icon02' : '逐层填写新名称';
     let rows = [];
@@ -817,7 +686,20 @@ function mountNaming(root, host, namesChanged) {
     updateApply(rows);
     layers.forEach((layer, index) => {
       const row = element('div', 'rename-row', '');
-      row.appendChild(element('div', 'old-name', layer.name));
+      const oldName = element('div', 'old-name', layer.name);
+      if (layer.group) {
+        const lock = element('button','folder-lock','🔓');
+        lock.setAttribute('aria-label','锁定文件夹 '+layer.name);
+        lock.addEventListener('click',async () => {
+          if (busy) return;
+          busy=true; lock.disabled=true;
+          try { await host.setLock(selection.docId,layer.id,true); await lockChanged(); }
+          catch (error) { say(error.message,true); }
+          finally { busy=false; await loadSelection(); }
+        });
+        oldName.appendChild(lock);
+      }
+      row.appendChild(oldName);
       if (mode === 'free') {
         const input = document.createElement('input');
         input.setAttribute('type', 'text');
@@ -829,24 +711,27 @@ function mountNaming(root, host, namesChanged) {
         });
         row.appendChild(input);
       } else {
-        row.appendChild(element('div', 'new-name', rows[index]?.nextName || '填写规范命名信息'));
+        row.appendChild(element('div', 'new-name', (rows[index] || {}).nextName || '填写规范命名信息'));
       }
       list.appendChild(row);
     });
   }
 
-  function loadSelection(preserveDraft = false) {
+  let readGeneration = 0;
+  async function loadSelection(preserveDraft = false) {
     if (busy) return;
     try {
-      const fresh = host.renameSelection();
-      const previousLayers = selection?.layers || [];
-      const nextLayers = fresh?.layers || [];
-      if (preserveDraft && selection !== undefined && fresh?.docId === selection?.docId &&
+      const generation = ++readGeneration;
+      const fresh = await host.renameSelection();
+      if (generation !== readGeneration || busy) return;
+      const previousLayers = (selection || {}).layers || [];
+      const nextLayers = (fresh || {}).layers || [];
+      if (preserveDraft && selection !== undefined && (fresh || {}).docId === (selection || {}).docId &&
           previousLayers.length === nextLayers.length &&
           previousLayers.every((layer, index) => layer.id === nextLayers[index].id && layer.name === nextLayers[index].name)) return;
       selection = fresh;
       freeNames.clear();
-      say(selection?.layers.length ? '按图层面板从上到下预览。' : '先在 Photoshop 的图层面板中选中要改名的图层。');
+      say(selection && selection.layers.length ? '按图层面板从上到下预览。' : '先在 Photoshop 的图层面板中选中要改名的图层。');
       render();
     } catch (error) {
       selection = undefined;
@@ -893,13 +778,13 @@ function mountNaming(root, host, namesChanged) {
       const rows = rowsForCurrentMode();
       const result = await host.renameLayers(selection, rows, mode === 'standard');
       if (result) namesChanged(selection.docId, rows);
-      loadUpdated(result);
+      await loadUpdated(result);
     } catch (error) { say(error.message, true); }
     finally { busy = false; part('reload').disabled = false; render(); }
   });
 
-  function loadUpdated(result) {
-    selection = host.renameSelection();
+  async function loadUpdated(result) {
+    selection = await host.renameSelection();
     freeNames.clear();
     say(`已修改 ${result} 个名称。可用 Ctrl+Z 撤销整批命名。`);
   }
@@ -915,7 +800,7 @@ entrypoints.setup({ panels: { layerOrganizer: {
     if (!root || root === mountedRoot) return;
     const host = createPhotoshopHost(require('photoshop'));
     const organizer = mountOrganizer(root, host, () => naming.refreshSelection());
-    const naming = mountNaming(root, host, organizer.updateNames);
+    const naming = mountNaming(root, host, organizer.updateNames, () => organizer.scan(false));
     mountedRoot = root;
     organizer.scan(false);
   }

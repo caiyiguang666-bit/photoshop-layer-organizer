@@ -59,3 +59,9 @@ html, body { margin: 0; padding: 0; overflow: hidden; background: #202225; }
 .old-name, .new-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .old-name { color: #c5cbcc; font-size: 11px; }
 .new-name { color: #a7f0dd; margin-top: 3px; font-size: 13px; }
+
+.folder-lock { flex-shrink: 0; min-width: 28px; }
+.expanded .folder-lock { margin-left: 4px; padding: 3px; }
+[data-part="picker"] .group-label, [data-part="empty"] .group-label {
+  flex: 1; min-width: 0; margin: 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}

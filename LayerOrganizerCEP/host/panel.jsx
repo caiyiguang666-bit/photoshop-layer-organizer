@@ -190,7 +190,7 @@ $.global.LayerOrganizerPanel = (function () {
         }
     };
     return {
-        version:"0.9.1",
+        version:"0.10.0",
         request:function (command, payload) {
             try {
                 if (!Object.prototype.hasOwnProperty.call(commands, command)) throw new Error("未知的操作。");

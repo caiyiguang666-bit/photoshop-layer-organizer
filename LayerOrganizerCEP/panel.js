@@ -11,12 +11,12 @@
     function invokeHost(path, op, payload) {
         try {
             var host = $.global.LayerOrganizerPanel;
-            if (!host || host.version !== "0.9.1") {
+            if (!host || host.version !== "0.10.0") {
                 var file = new File(path);
                 if (!file.exists) return "!" + "未找到扩展脚本 " + file.fsName;
                 $.evalFile(file);
                 host = $.global.LayerOrganizerPanel;
-                if (!host || host.version !== "0.9.1") return "!扩展脚本初始化失败，请检查已安装的版本。";
+                if (!host || host.version !== "0.10.0") return "!扩展脚本初始化失败，请检查已安装的版本。";
             }
             return host.request(op, payload);
         } catch (error) {

@@ -1,12 +1,12 @@
-# 整理图层 v0.9.1 · CEP 扩展测试版
+# 整理图层 v0.10.0 · CEP 扩展测试版
 
-面向 Windows 版 Photoshop 2018–2023。安装后从「窗口 → 扩展功能 → 整理图层」打开。可拖动面板标题将它停靠到工作区。
+面向 Windows 版 Photoshop 2018–2020。安装后从「窗口 → 扩展功能 → 整理图层」打开。可拖动面板标题将它停靠到工作区。
 
 ## 安装
 
 1. 保存 PSD，并退出 Photoshop。
 2. 完整解压 ZIP，双击 `Install-LayerOrganizer-CEP.cmd`。
-3. 等到安装器显示 `INSTALLED 0.9.1`，再重开 Photoshop。2018 的菜单为「窗口 → 扩展功能」，2023 的菜单为「窗口 → 扩展（旧版）」。
+3. 等到安装器显示 `INSTALLED 0.10.0`，再重开 Photoshop。打开「窗口 → 扩展功能 → 整理图层」。
 4. 打开 PSD，然后点「整理图层」。面板显示当前 PSD 的文件名后，点「只整理选中层」检查扫描结果。2018 的菜单入口仍待本机确认。
 
 扩展安装在当前用户的 `%APPDATA%\Adobe\CEP\extensions`。包内的 `LayerOrganizerCEP.zxp` 含 Adobe 工具生成的签名。

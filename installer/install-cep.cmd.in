@@ -4,7 +4,7 @@ set "LO_CEP_INSTALLER=%~f0"
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -Command "$source=[IO.File]::ReadAllText($env:LO_CEP_INSTALLER); $separator=[regex]::Match($source,'(?m)^@@POWERSHELL@@\r?$'); if(-not $separator.Success){throw 'Invalid installer.'}; & ([ScriptBlock]::Create($source.Substring($separator.Index+$separator.Length)))"
 set "LO_CEP_RESULT=%errorlevel%"
 if not "%LO_CEP_RESULT%"=="0" echo Exit code: %LO_CEP_RESULT%
-pause
+if not defined LO_COMBINED_INSTALL pause
 exit /b %LO_CEP_RESULT%
 @@POWERSHELL@@
 $ErrorActionPreference = 'Stop'
