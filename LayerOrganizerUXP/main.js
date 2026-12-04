@@ -17,10 +17,11 @@ function createPhotoshopHost(photoshop) {
     }
   }
 
+  const apiVersion = Number(document.getElementById('panel').getAttribute('data-api-version'));
   const actions=require('./actions.js')(photoshop, {signature:async doc=>{
     if (!imaging || !imaging.getPixels) return null;
     try {return await signature(doc);} catch (_) {return null;}
-  }});
+  }},apiVersion);
   const render=require('./resource.js')(photoshop,require('uxp').storage,actions);
   // Temporary document rendering and commands from the panel must never interleave.
   let tail=Promise.resolve(), latest=0;
@@ -30,6 +31,7 @@ function createPhotoshopHost(photoshop) {
   }
   const host={};
   for(const name of Object.keys(actions))host[name]=(...args)=>enqueue(()=>actions[name](...args));
+  delete host.runCommand;
   host.resource=(doc,row)=>{
     const ticket=++latest;
     return enqueue(()=>ticket===latest?render(doc,row,()=>ticket===latest):null);

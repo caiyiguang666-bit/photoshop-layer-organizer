@@ -33,6 +33,22 @@ function descriptors(nodes) {
   return rows;
 }
 
+async function checkSelectionHost(){
+  const create=require('../LayerOrganizerUXP/actions.js');
+  const doc={id:4,name:'actual-document',width:200,height:160};
+  const area={left:12,top:15,right:100,bottom:93};
+  let selection=area, calls=0;
+  const ps={app:{activeDocument:doc,documents:[doc]},core:{},action:{async batchPlay([cmd]){
+    calls++;
+    if(cmd._target[1]._id||!selection)return [{_obj:'error',result:-25920,message:'unavailable'}];
+    return [{selection:Object.fromEntries(Object.entries(selection).map(([key,value])=>[key,{_unit:'pixelsUnit',_value:value}]))}];
+  }}};
+  const host=create(ps,{},2);
+  assert.deepEqual(await host.selectionBounds(doc),area);assert.equal(calls,2);
+  selection=null;assert.equal(await host.selectionBounds(doc),null);
+  doc.selection={bounds:area};const previous=calls;
+  assert.deepEqual(await host.selectionBounds(doc),area);assert.equal(calls,previous);
+}
 async function checkUxp(major) {
   const doc={id:140,name:'fixture',width:500,height:200};
   let selected=[3], failBatch=false, region=box(0,85);
@@ -40,11 +56,13 @@ async function checkUxp(major) {
   const tested=[{id:396,clipped:true},{id:395,clipped:true,box:box(-50,100)},{id:394,box:box(0,100)},
     {id:2,box:box(75,85)},{id:3,box:box(1,101)},{id:4,box:box(1,1)},
     {id:5,children:[{id:6,box:box(0,100)}],locked:true},{id:7,children:many}];
+  let modal=false;
   const batches=[];
-  const ps={app:{version:major+'.0',documents:[doc],activeDocument:doc},
-    core:{executeAsModal(fn){assert.ok(major>=23);return fn({});}},
+  const ps={app:{documents:[doc],activeDocument:doc},
+    core:{async executeAsModal(fn){assert.ok(major>=23);modal=true;try{return await fn({});}finally{modal=false;}}},
     action:{async batchPlay(commands) {
       if(commands[0]._obj==='select') {
+        assert.equal(modal,major>=23,'a real API 2 host rejects select outside executeAsModal');
         batches.push(commands.length);
         if(failBatch && commands[0].selectionModifier) {
           failBatch=false;return [{_obj:'error',message:'test interrupted selection'}];
@@ -60,7 +78,7 @@ async function checkUxp(major) {
         assert.ok(first._property in props);return {[first._property]:props[first._property]};
       });
     }}};
-  const host=require('../LayerOrganizerUXP/actions.js')(ps,{});
+  const host=require('../LayerOrganizerUXP/actions.js')(ps,{},major>=23?2:1);
   const snap=await host.snapshot(doc);snap.frame=region;
   const rows=rules.readRows(snap);
   const ids=rows.filter(r=>!r.pending && !r.disabled).map(r=>r.id);
@@ -150,6 +168,7 @@ function checkJsx() {
 
 (async()=>{
   checkSpecRules();checkJsx();
+  await checkSelectionHost();
   for(const major of [22,23,24]) await checkUxp(major);
   console.log('PASS: 513 confirmed picks at 85%, 84% excluded, manual pending clip, folder locks, verified selection and rollback on API 1/2; prior JSX selection preserved');
 })().catch(err=>{console.error(err);process.exitCode=1;});

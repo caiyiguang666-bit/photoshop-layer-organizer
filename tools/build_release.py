@@ -62,6 +62,11 @@ def build(output_dir):
             folder += "2021"
         family_files = dict(files)
         family_files["manifest.json"] = json.dumps(target, ensure_ascii=False, indent=2).encode("utf-8")
+        api = target["host"]["data"]["apiVersion"]
+        marker = b'data-api-version="2"'
+        if files["index.html"].count(marker) != 1:
+            raise ValueError("面板缺少 Photoshop API 版本配置。")
+        family_files["index.html"] = files["index.html"].replace(marker, f'data-api-version="{api}"'.encode("ascii"))
         payload = io.BytesIO()
         with zipfile.ZipFile(payload, "w") as archive:
             for name, data in family_files.items():

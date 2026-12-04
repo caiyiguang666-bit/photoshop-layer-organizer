@@ -32,15 +32,34 @@ module.exports=function mount(host){
   }
   async function preview(id){
     const ticket=++previewTicket,row=rows.find(r=>r.id===id);
-    focus=id;picture=null;el('empty-preview').textContent=!hasRead||!doc||!doc.frame?'请先在画布上框选':row?'正在读取资源…':'没有可预览的图层';fit();
-    if(!row)return;
+    focus=id;picture=null;
+    const frame=hasRead&&doc&&doc.frame;
+    el('preview-title').textContent=row?'图层预览':'选区预览';
+    show(el('show-frame'),!!row,'block');
+    el('empty-preview').textContent=frame?'正在读取预览…':'请先在画布上框选';fit();
+    if(!frame)return;
+    let detail='';
+    const activeDoc=doc;
     try{
-      const p=await host.resource(doc,row);
+      let p;
+      if(row){
+        try{p=await host.resource(activeDoc,row);}catch(error){detail=error.message||String(error);}
+        if(ticket!==previewTicket)return;
+        if(!p||!p.src)el('preview-title').textContent='选区预览（整框）';
+      }
+      if(!p||!p.src)p=await host.resource(activeDoc,null);
       if(ticket!==previewTicket)return;
-      if(!p || !p.src){el('empty-preview').textContent=p&&p.error?'当前无法预览此图层':'此层无可预览内容';return;}
+      if(!p||!p.src)throw new Error('选区内没有可显示的像素。');
       picture=p;el('resource').setAttribute('src',p.src);fit();
-    }catch(_){if(ticket===previewTicket)el('empty-preview').textContent='当前无法预览此图层';}
+      el('preview-title').setAttribute('title',detail||el('preview-title').textContent);
+    }catch(error){
+      if(ticket!==previewTicket)return;
+      const message=error.message||String(error);
+      el('empty-preview').textContent='预览失败 · '+message;
+      el('empty-preview').setAttribute('title',message);
+    }
   }
+  el('show-frame').addEventListener('click',()=>{focus=null;renderRows();preview(null);});
   el('fit').addEventListener('click',fit);
   el('stage').addEventListener('wheel',e=>{
     if(!picture||!e.deltaY)return;e.preventDefault();e.stopPropagation();
@@ -57,7 +76,7 @@ module.exports=function mount(host){
     const current=await host.current();if(ticket!==readTicket)return;
     if(!current){reset();doc=null;status('请先打开 Photoshop 文档。');render();return;}
     const same=prior&&prior.id===current.id;
-    const read=!!(same&&(hasRead||explicit));
+    const read=explicit||!!(same&&hasRead);
     const fresh=read?await host.snapshot(current):{id:current.id,name:current.name,width:current.width,height:current.height,rows:[],containers:[]};
     fresh.frame=read?await host.selectionBounds(current):null;
     if(ticket!==readTicket)return;
@@ -73,15 +92,18 @@ module.exports=function mount(host){
     const key=JSON.stringify([doc.id,doc.frame,candidates.map(r=>[r.id,r.path,r.leftHit,r.rightHit,r.beforeId,r.afterId])]);
     if(key!==blankKey){blankIds=new Set(candidates.map(r=>r.id));blankKey=key;dismissed=false;}
     if(created){const g=doc.rows.find(r=>r.group&&r.id===created.id);created=g?{id:g.id,name:g.name,locked:g.locked}:null;}
-    if(!rows.some(r=>r.id===focus)){const first=rows.find(r=>!r.contextOnly&&!r.pending&&!r.empty&&r.kind!==2);focus=first?first.id:null;}
-    if(explicit)status(!fresh.frame?'请先在画布上框选。':'');
+    if(explicit||!rows.some(r=>r.id===focus))focus=null;
+    if(explicit){
+      const hits=next.filter(r=>!r.contextOnly&&!r.pending&&!r.disabled).length;
+      status(!fresh.frame?'请先在画布上框选。':'已读取选区 '+Math.round(fresh.frame.right-fresh.frame.left)+' × '+Math.round(fresh.frame.bottom-fresh.frame.top)+' px，达到 85% 的可选图层 '+hits+' 个。');
+    }
     render();preview(focus);
   }
-  async function work(action){
+  async function work(action, allowNewDocument=false){
     if(busy)return;busy=true;footer();
     try{
       const active=await host.current();
-      if(!doc||!active||active.id!==doc.id){await refresh();return;}
+      if(!allowNewDocument&&(!doc||!active||active.id!==doc.id)){await refresh();return;}
       await action();
     }catch(error){status(error.message||String(error),true);}
     finally{
@@ -159,7 +181,7 @@ module.exports=function mount(host){
     created=null;render();
   }
   el('all').addEventListener('change',toggleAll);el('all-label').addEventListener('click',toggleAll);
-  el('frame').addEventListener('click',()=>work(()=>refresh(true)));
+  el('frame').addEventListener('click',()=>work(()=>refresh(true),true));
   el('select-ps').addEventListener('click',()=>work(async()=>{
     const n=await host.pick(doc.id,selectedRows().map(r=>r.id),doc.frame,manual());status('已在 PS 中选中 '+n+' 层。');
   }));

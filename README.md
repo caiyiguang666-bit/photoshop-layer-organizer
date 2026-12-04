@@ -2,18 +2,18 @@
 
 用于 Adobe Photoshop 的图层整理工具。按选框筛选图层，建组后快速定位，并对选中图层批量命名。
 
-## v0.13.0 · Photoshop 2021 及以上 Windows 版
+## v0.13.1 · Photoshop 2021 及以上 Windows 版
 
 | 安装包 | 适用版本 |
 | --- | --- |
-| [通用安装包](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/raw/refs/heads/main/packages/Photoshop-Layer-Organizer-v0.13.0-UXP-Windows.zip) | Photoshop 2021 和 2022 及以上，可在一台电脑并存 |
-| [Photoshop 2021 专用包](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/raw/refs/heads/main/packages/Photoshop-Layer-Organizer-v0.13.0-PS2021-Windows.zip) | 22.x |
-| [Photoshop 2022 及以上专用包](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/raw/refs/heads/main/packages/Photoshop-Layer-Organizer-v0.13.0-PS2022plus-Windows.zip) | 23.0 起 |
+| [通用安装包](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/raw/refs/heads/main/packages/Photoshop-Layer-Organizer-v0.13.1-UXP-Windows.zip) | Photoshop 2021 和 2022 及以上，可在一台电脑并存 |
+| [Photoshop 2021 专用包](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/raw/refs/heads/main/packages/Photoshop-Layer-Organizer-v0.13.1-PS2021-Windows.zip) | 22.x |
+| [Photoshop 2022 及以上专用包](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/raw/refs/heads/main/packages/Photoshop-Layer-Organizer-v0.13.1-PS2022plus-Windows.zip) | 23.0 起 |
 
-三个包任选一个，完整解压并双击 `Install-Windows.cmd`。看到 `INSTALLED 0.13.0` 后，保存作品并重启 Photoshop，从「增效工具 → 整理图层」打开。将面板标签拖至右侧栏的蓝色高亮处即可停靠。
+三个包任选一个，完整解压并双击 `Install-Windows.cmd`。看到 `INSTALLED 0.13.1` 后，保存作品并重启 Photoshop，从「增效工具 → 整理图层」打开。将面板标签拖至右侧栏的蓝色高亮处即可停靠。
 
 - **选区与剪切蒙版**　用矩形选框圈住资源，点「读取画布框选」。每层有效边界覆盖率达到 85% 即默认勾选，不限层数。剪切层按与底层相交的范围计算。缺少独立边界而底层命中时列为「待核对」，可手动加入。
-- **资源预览**　点击层名在灰底上预览该资源。滚轮缩放，放大后拖动，点「适合」复位。「在 PS 中选中」才会把勾选结果提交到图层面板。
+- **资源预览**　读取后默认显示矩形选区的合成像素。点层名查看独立资源，点「看选区」返回整框。滚轮缩放，放大后拖动，点「适合」复位。「在 PS 中选中」才会把勾选结果提交到图层面板。
 - **命名**　双击层名、按 F2 或点铅笔可改名单层。在「批量命名」中输入 `yyyy-t` 选择模板，调整起始代号并核对新名称，再点「应用命名」。批量操作使用面板勾选的可改名图层。
 - **文件夹与空白层**　文件夹旁的小锁保护整组及子层。框内若发现同一父级命中层之间的连续空白像素层，点击提示可审核。确认窗默认勾选候选层，可以逐层取消；点击「删除」才会写入文档。
 - **建组**　勾选同一父级下连续且剪切关系完整的图层，点击「创建分组」填写组名，可同时锁定。创建后可在 PS 中定位，已锁定的组可先解锁。

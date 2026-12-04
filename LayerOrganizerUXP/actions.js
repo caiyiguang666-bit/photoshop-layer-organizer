@@ -1,7 +1,14 @@
 // Shared Action Manager adapter for Photoshop 22 (API 1) and 23+ (API 2).
-function createActionHost(ps, helpers) {
+function createActionHost(ps, helpers, apiVersion) {
   const { app, action, core } = ps;
-  const modern = parseInt(app.version, 10) >= 23;
+  if (apiVersion !== 1 && apiVersion !== 2) throw new Error('安装包的 Photoshop API 配置无效。');
+  const modern = apiVersion === 2;
+  function runCommand(name, operation) {
+    if (!modern) return operation(null);
+    if (!core || typeof core.executeAsModal !== 'function')
+      throw new Error('当前 Photoshop 无法进入命令执行模式，请检查安装包与版本是否匹配。');
+    return core.executeAsModal(async context => await operation(context), {commandName:name});
+  }
   const ordinal = { _enum: 'ordinal', _value: 'targetEnum' };
   const docRef = id => ({ _ref: 'document', _id: id });
   const layerRef = id => ({ _ref: 'layer', _id: id });
@@ -120,12 +127,39 @@ function createActionHost(ps, helpers) {
         throw error;
       }
     }
-    return modern ? core.executeAsModal(run,{commandName:name}) : run(null);
+    return runCommand(name,run);
   }
   async function selectionBounds(doc) {
-    await checkDoc(doc.id);
-    const [r] = await action.batchPlay([{_obj:'get',_target:[{_property:'selection'},docRef(doc.id)]}],{});
-    return bounds(r.selection);
+    const active = await checkDoc(doc.id);
+    if (modern) {
+      try {
+        if (active.selection) {
+          const native = active.selection.bounds;
+          if (native === null) return null;
+          const result = bounds(native);
+          if (result) return result;
+        }
+      } catch (_) { /* Earlier Photoshop versions only expose the Action Manager property. */ }
+    }
+    let lastError, unavailable=0;
+    for (const target of [docRef(doc.id), Object.assign({_ref:'document'},ordinal)]) {
+      await checkDoc(doc.id);
+      try {
+        const [result] = await action.batchPlay([{_obj:'get',_target:[{_property:'selection'},target]}],{});
+        await checkDoc(doc.id);
+        if (result._obj === 'error') {
+          if (result.result === -25920) {unavailable++;continue;}
+          throw new Error(result.message || '读取选区失败。');
+        }
+        if (result.selection === null) return null;
+        const box = bounds(result.selection) || bounds(result.bounds) || bounds(result);
+        if (box) return box;
+        if (result.selection === undefined && !Object.keys(result).length) return null;
+        throw new Error('Photoshop 返回的选区边界格式无法识别。');
+      } catch (error) { lastError=error; }
+    }
+    if (unavailable===2) return null;
+    throw lastError || new Error('无法读取选区。');
   }
   async function selectAllIds(docId, ids) {
     // Start a fresh selection once. Every later batch appends to that selection.
@@ -165,7 +199,7 @@ function createActionHost(ps, helpers) {
       }
       return ids.length;
     }
-    return modern ? core.executeAsModal(run,{commandName:'选中图层'}) : run();
+    return runCommand('选中图层',run);
   }
   function setName(id,name,docId) { return {_obj:'set',_target:[layerRef(id),docRef(docId)],to:{_obj:'layer',name}}; }
   function rename(id,rows,unique,frame,approvedPending) {
@@ -273,8 +307,8 @@ function createActionHost(ps, helpers) {
         throw new Error('Photoshop 未确认选中新组，请重试。');
       return {name:row.name,expanded};
     }
-    return modern ? core.executeAsModal(locate,{commandName:'定位新组'}) : locate();
+    return runCommand('定位新组',locate);
   }
-  return {current,snapshot,selectionBounds,rename,group,pick,setLock,deleteEmpty,locateGroup};
+  return {runCommand,current,snapshot,selectionBounds,rename,group,pick,setLock,deleteEmpty,locateGroup};
 }
 module.exports = createActionHost;

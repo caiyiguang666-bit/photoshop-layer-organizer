@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>整理图层</title><link rel="stylesheet" href="styles.css"></head>
-<body><div id="panel">
+<body><div id="panel" data-api-version="2">
 <div class="header"><strong>整理图层</strong><div id="filename"></div></div>
 <div id="scroll">
 <div id="organize">
 <button id="frame" class="primary wide">读取画布框选</button>
-<div class="preview-bar"><b>预览</b><span id="zoom">100%</span><button id="fit">适合</button></div>
+<div class="preview-bar"><b id="preview-title">选区预览</b><button id="show-frame" style="display:none" title="返回选区预览">看选区</button><span id="zoom">100%</span><button id="fit">适合</button></div>
 <div id="stage"><img id="resource" alt="当前图层资源"><span id="empty-preview">请先在画布上框选</span></div>
 <button id="blanks" class="wide"><span id="blank-count"></span><span>›</span></button>
 <div class="head-row"><input type="checkbox" id="all" aria-label="全选"><button id="all-label" class="flat">全选</button><span id="count"></span></div>
