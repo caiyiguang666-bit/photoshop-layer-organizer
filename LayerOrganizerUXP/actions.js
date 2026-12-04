@@ -135,23 +135,21 @@ function createActionHost(ps, helpers) {
     }
   }
 
-  async function validateScope(doc, snapshot, requested, scope, inputIds, shownFrame, manualPending) {
-    if (scope === 'frame') {
-      snapshot.frame = await selectionBounds(doc);
-      if (!snapshot.frame || !shownFrame || ['left','top','right','bottom'].some(k=>snapshot.frame[k]!==shownFrame[k]))
-        throw new Error('画布选区已变化，请再次点击「画布框选」。');
-    }
+  async function validateScope(doc, snapshot, requested, shownFrame, manualPending) {
+    snapshot.frame = await selectionBounds(doc);
+    if (!rules.sameFrame(snapshot.frame,shownFrame))
+      throw new Error('画布选区已变化，请再次点击「读取画布框选」。');
     const approved = new Set(manualPending);
-    const allowed = new Set(rules.readRows(snapshot,scope,inputIds)
+    const allowed = new Set(rules.readRows(snapshot)
       .filter(row=>!row.disabled && (!row.pending || approved.has(row.id))).map(row=>row.id));
     if (!requested.length || requested.some(id=>!allowed.has(id)))
       throw new Error('图层清单已变化，请重新读取。');
   }
-  async function pick(id, ids, scope, inputIds, shownFrame, manualPending) {
+  async function pick(id, ids, shownFrame, manualPending) {
     async function run() {
       const doc = await checkDoc(id);
       const before = await snapshot(doc);
-      await validateScope(doc,before,ids,scope,inputIds,shownFrame,manualPending);
+      await validateScope(doc,before,ids,shownFrame,manualPending);
       try {
         await selectAllIds(id, ids);
         const [result] = await play([{_obj:'get',_target:[{_property:'targetLayersIDs'},docRef(id)]}]);
@@ -170,15 +168,17 @@ function createActionHost(ps, helpers) {
   }
   function renameView(s) {
     const selected = new Set(s.selected);
-    return {docId:s.id,layers:s.rows.filter(r=>selectable(r) && selected.has(r.id)).map(r=>({id:r.id,name:r.name,group:r.group}))};
+    return {docId:s.id,selected:s.selected,layers:s.rows.filter(r=>selectable(r) && selected.has(r.id)).map(r=>({id:r.id,name:r.name,group:r.group}))};
   }
   async function renameSelection() { const doc=await current(); return doc ? renameView(await snapshot(doc)) : null; }
   function setName(id,name,docId) { return {_obj:'set',_target:[layerRef(id),docRef(docId)],to:{_obj:'layer',name}}; }
   function renameLayers(selection,rows,unique) {
     return edit(selection.docId,'批量重命名图层', before => {
       const live = renameView(before).layers;
-      if (live.length!==rows.length || rows.some((r,i)=>live[i].id!==r.id || live[i].name!==r.name))
-        throw new Error('图层选取或名称已变化，请重新读取。');
+      if (live.length!==rows.length || rows.some((r,i)=>live[i].id!==r.id || live[i].name!==r.name)) {
+        const error=new Error('图层选取或名称已变化，请重新读取。');
+        error.code='STALE_NAMES';throw error;
+      }
       const changed = rows.filter(r=>r.nextName!==r.name);
       const names = new Map(changed.map(r=>[r.id,r.nextName]));
       const counts = new Map();
@@ -205,11 +205,16 @@ function createActionHost(ps, helpers) {
         verify(after) { if (!after.rows.some(r=>r.id===groupId && r.fullyLocked===on)) throw new Error('Photoshop 未更新文件夹锁。'); }};
     });
   }
-  function deleteEmpty(id,rows) {
-    return edit(id,'删除勾选的空白图层', before => {
+  function deleteEmpty(id,rows,shownFrame) {
+    return edit(id,'删除勾选的空白图层', async (before,doc) => {
+      before.frame=await selectionBounds(doc);
+      if (!rules.sameFrame(before.frame,shownFrame)) throw new Error('画布选区已变化，请重新读取。');
+      const live=new Map(rules.relatedEmpties(before,rules.readRows(before)).map(r=>[r.id,r]));
       for (const row of rows) {
-        if (!before.rows.some(r=>r.id===row.id && r.empty && r.path===row.path && rules.sameItems(r.parents,row.parents)))
-          throw new Error('空白图层的内容、位置或锁定状态已变化，请重新扫描。');
+        const r=live.get(row.id);
+        if (!r || r.path!==row.path || !rules.sameItems(r.parents,row.parents) ||
+            ['beforeId','afterId','leftHit','rightHit'].some(k=>r[k]!==row[k]))
+          throw new Error('空白图层的内容、位置或关联已变化，请重新读取。');
       }
       const remove = new Set(rows.map(r=>r.id));
       const remaining = before.rows.filter(r=>!remove.has(r.id)).map(r=>r.id);
@@ -224,7 +229,7 @@ function createActionHost(ps, helpers) {
     return edit(id,'整理图层',async (before,doc)=>{
       const name=title.trim();
       if (!name || /[\u0000-\u001f\u007f]/.test(name)) throw new Error('请输入有效组名。');
-      await validateScope(doc,before,requested,context.scope,context.inputIds,context.frame,context.manualPending);
+      await validateScope(doc,before,requested,context.frame,context.manualPending);
       const plan=rules.groupPlan(before,new Set(requested));
       if (plan.parent!==context.parent) throw new Error('图层所在的文件夹已变化，请重新读取。');
       if (plan.reason || !rules.sameItems(plan.ids,requested)) throw new Error(plan.reason || '图层或顺序已变化，请刷新。');
@@ -269,6 +274,10 @@ function createActionHost(ps, helpers) {
     }
     return modern ? core.executeAsModal(locate,{commandName:'定位新组'}) : locate();
   }
-  return {current,snapshot,selectionBounds,renameLayers,renameSelection,group,pick,setLock,deleteEmpty,locateGroup,preview:helpers.preview};
+  async function selectedIds(id) {
+    const [r]=await play([{_obj:'get',_target:[{_property:'targetLayersIDs'},docRef(id)]}]);
+    return r.targetLayersIDs.map(v=>v._id);
+  }
+  return {current,snapshot,selectedIds,selectionBounds,renameLayers,renameSelection,group,pick,setLock,deleteEmpty,locateGroup,preview:helpers.preview};
 }
 module.exports = createActionHost;

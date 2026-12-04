@@ -26,7 +26,7 @@ def build(output_dir):
     template = (ROOT / "installer/windows.cmd.in").read_text(encoding="utf-8")
     output_dir.mkdir(parents=True, exist_ok=True)
     output = output_dir / f"Photoshop-Layer-Organizer-v{version}-UXP-Windows.zip"
-    expected = {"main.js", "actions.js", "panel.js", "model.js", "manifest.json", "index.html", "styles.css",
+    expected = {"main.js", "actions.js", "panel.js", "model.js", "naming.js", "manifest.json", "index.html", "styles.css",
                 *[f"icons/{name}{scale}.png" for name in ("panel-dark","panel-light","plugin") for scale in ("","@2x")]}
     if set(files) != expected:
         raise ValueError("安装文件不完整。")

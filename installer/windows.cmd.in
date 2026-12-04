@@ -30,7 +30,7 @@ try {
     $files = @{}
     try {
         foreach ($item in $archive.Entries) {
-            if ($item.FullName -cnotmatch '\A(index\.html|main\.js|actions\.js|model\.js|panel\.js|manifest\.json|styles\.css|icons/[a-z0-9@-]+\.png)\z' -or $files.ContainsKey($item.FullName)) {
+            if ($item.FullName -cnotmatch '\A(index\.html|main\.js|actions\.js|model\.js|naming\.js|panel\.js|manifest\.json|styles\.css|icons/[a-z0-9@-]+\.png)\z' -or $files.ContainsKey($item.FullName)) {
                 throw "Unexpected package entry $($item.FullName)."
             }
             $bytes = [IO.MemoryStream]::new()
@@ -41,7 +41,7 @@ try {
     } finally { $archive.Dispose() }
 
     $manifest = [Text.Encoding]::UTF8.GetString($files['manifest.json']) | ConvertFrom-Json
-    if ($files.Count -ne 13 -or $manifest.version -ne '@PLUGIN_VERSION@' -or $manifest.id -ne '@PLUGIN_ID@' -or $manifest.main -ne 'index.html') {
+    if ($files.Count -ne 14 -or $manifest.version -ne '@PLUGIN_VERSION@' -or $manifest.id -ne '@PLUGIN_ID@' -or $manifest.main -ne 'index.html') {
         throw 'The plug-in package is incorrect or incomplete.'
     }
 

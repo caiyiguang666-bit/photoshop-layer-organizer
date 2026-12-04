@@ -9,7 +9,7 @@
   </div>
   <div id="body-scroll">
     <div id="organize">
-      <div class="scopes" aria-label="图层范围"><button id="all">整个文档</button><button id="selected">当前选中</button><button id="frame">画布框选</button></div>
+      <button id="frame" class="read-frame">读取画布框选</button>
       <div class="preview">
         <button id="preview-toggle" class="preview-title" aria-expanded="true"><strong>预览</strong><span id="preview-meta"></span><span id="preview-caret">▾</span></button>
         <div id="stage"><div id="art"><img id="image" alt="文档合成预览"><div id="marquee"></div><div id="outline"></div></div><span id="stage-msg"></span></div>
@@ -25,13 +25,17 @@
       <div id="group-hint" class="hint"></div><button id="missing" class="text-action">查看缺失图层</button>
     </div>
     <div id="naming" style="display:none">
-      <div class="read-row"><span id="read-count"></span><button id="read">读取当前选中</button></div>
+      <div class="read-row"><span id="read-count"></span><button id="read">重新读取选中</button></div>
       <div class="scopes"><button id="standard">规范命名</button><button id="free">自由命名</button></div>
       <div id="fields">
-        <div class="field-row"><label>文件缩写<input id="prefix" type="text" placeholder="ship"></label><label>起始代号<input id="code" type="text" value="01"></label></div>
-        <div class="field-row"><label>资源类型<sp-dropdown id="kind" aria-label="资源类型"></sp-dropdown></label><label>分隔符<sp-dropdown id="separator" aria-label="分隔符"></sp-dropdown></label></div>
+        <div class="search-heading"><label for="prefix">命名前缀</label><button id="browse" class="text-action">查看全部规范</button></div>
+        <input id="prefix" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="matches" autocomplete="off" placeholder="输入前缀，如 yyyy-t">
+        <div id="match-hint" role="status"></div>
+        <div id="matches" role="listbox" aria-label="命名规范" style="display:none"></div>
+        <div id="key-hint" class="hint" style="display:none">↑ ↓ 切换候选　Enter 选用　Esc 收起</div>
+        <div id="sequence" style="display:none"><span id="type-caption"></span><label for="code">起始代号</label><input id="code" type="text" value="01"></div>
       </div>
-      <div class="name-table"><div class="name-row name-head"><span>原名称</span><span>新名称</span></div><div id="name-rows"></div></div>
+      <div class="name-table" id="name-table"><div class="name-row name-head"><span>原名称</span><span>新名称</span></div><div id="name-rows"></div></div>
     </div>
   </div>
   <div class="footer"><div id="status" role="status"></div><div class="actions"><button id="select-ps">在 PS 中选中</button><button id="create" class="primary">创建分组</button><button id="apply-names" class="primary" style="display:none">应用命名</button></div></div>

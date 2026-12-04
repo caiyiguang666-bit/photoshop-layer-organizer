@@ -19,24 +19,52 @@ function sameItems(a,b) {
 function parentOf(r) {
   return r.parents.length ? r.parents[r.parents.length-1] : null;
 }
-function readRows(snapshot, scope, inputIds) {
-  const targets = new Set(inputIds || snapshot.selected);
-  const baseByParent = new Map();
-  const result = [];
+function sameFrame(a,b) {
+  return !!a && !!b && ['left','top','right','bottom'].every(k=>a[k]===b[k]);
+}
+function readRows(snapshot) {
+  if (!area(snapshot.frame)) return [];
+  const bases=new Map(), ancestors=new Set(), result=[];
   for (let i=snapshot.rows.length-1;i>=0;i--) {
-    const row = snapshot.rows[i], parent = parentOf(row);
-    const bounds = area(row.effectBounds) ? row.effectBounds : row.bounds;
-    const base = row.clipped ? baseByParent.get(parent) : null;
-    const validBounds = area(bounds)>0;
-    const effective = row.clipped && base ? intersection(bounds,base.bounds) : bounds;
-    const pending = !!(row.clipped && !validBounds && base && covers(snapshot.frame,base.bounds));
-    if (!row.clipped) baseByParent.set(parent,{id:row.id,bounds});
-    if (scope==='selected' && !targets.has(row.id)) continue;
-    if (scope==='frame' && (row.group || !snapshot.frame || (!pending && !covers(snapshot.frame,effective)))) continue;
-    result.push(Object.assign({},row,{effective, pending:scope==='frame' && pending,
-      disabled:row.inherited || (row.group && row.selfLocked),baseId:base ? base.id : null}));
+    const row=snapshot.rows[i], parent=parentOf(row);
+    const bounds=area(row.effectBounds) ? row.effectBounds : row.bounds;
+    const base=row.clipped ? bases.get(parent) : null;
+    const effective=row.clipped && base ? intersection(bounds,base.bounds) : bounds;
+    const pending=!!(row.clipped && !area(bounds) && base && covers(snapshot.frame,base.bounds));
+    if (!row.clipped) bases.set(parent,{id:row.id,bounds});
+    const hit=covers(snapshot.frame,effective);
+    if (!hit && !pending && !ancestors.has(row.id)) continue;
+    for (const id of row.parents) ancestors.add(id);
+    const contextOnly=!hit && !pending;
+    result.push(Object.assign({},row,{effective,pending,contextOnly,
+      disabled:contextOnly || row.inherited || (row.group && row.selfLocked),baseId:base ? base.id : null}));
   }
   return result.reverse();
+}
+
+// A blank has no spatial extent. Only a run bounded by two confirmed siblings is associated.
+function relatedEmpties(snapshot,hits) {
+  const confirmed=new Set(hits.filter(r=>!r.pending && !r.disabled).map(r=>r.id));
+  const result=[];
+  for (const parent of snapshot.containers) {
+    const siblings=parent.layers;
+    let lastHit=null, run=[];
+    for (let i=0;i<siblings.length;i++) {
+      const row=siblings[i];
+      if (confirmed.has(row.id)) {
+        if (lastHit!==null) {
+          for (const index of run) result.push(Object.assign({},siblings[index],{
+            beforeId:siblings[index-1].id,afterId:siblings[index+1].id,leftHit:lastHit,rightHit:row.id}));
+        }
+        lastHit=row.id;run=[];
+      } else if (row.empty && lastHit!==null) {
+        run.push(i);
+      } else {
+        lastHit=null;run=[];
+      }
+    }
+  }
+  return result;
 }
 
 function groupPlan(snapshot, checks) {
@@ -65,4 +93,4 @@ function groupPlan(snapshot, checks) {
   if(!sameItems(siblings.slice(start,start+ids.length).map(r=>r.id),ids)) return error('所选图层不连续，请调整勾选。');
   return {ids,start,parent,reason:'',missing:[]};
 }
-module.exports={area,intersection,covers,sameItems,readRows,groupPlan,parentOf};
+module.exports={area,intersection,covers,sameItems,readRows,groupPlan,parentOf,sameFrame,relatedEmpties};

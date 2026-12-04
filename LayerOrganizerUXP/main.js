@@ -43,40 +43,11 @@ function createPhotoshopHost(photoshop) {
   }});
 }
 
-const resourceTypes = [
-  ['btn', '按钮／图标按钮', true], ['tab', '页签', true], ['tanchuang', '弹窗'],
-  ['title_di', '标题底图'], ['huadong', '滑动底图'], ['frame', '滑动条目底图'],
-  ['black', '深色拉伸底图'], ['input', '输入框'], ['jindu', '进度条', true],
-  ['gouxuan', '勾选框', true], ['bg', '大背景／插图'], ['icon', '非按钮图标'],
-  ['diwen', '底纹／装饰'], ['title', '图片字标题'], ['img', '其他图片']
-];
-
-function standardNames(count, fields) {
-  const prefix = fields.prefix.trim();
-  const code = fields.code.trim();
-  const type = resourceTypes.find(item => item[0] === fields.type);
-  if (!/^[a-z0-9]+(?:[_-][a-z0-9]+)*$/i.test(prefix)) throw new Error('文件缩写可用字母、数字、下划线或短横线，如 wwmm。');
-  if (!type || !['_', '-', '.', ''].includes(fields.separator)) throw new Error('请选择资源类型和分隔符。');
-  if (code && !/^[a-z0-9]+(?:[_-][a-z0-9]+)*$/i.test(code)) throw new Error('代号可填写 02、A1 或 huitui，也可以留空。');
-
-  const numeric = code.match(/^(.*?)([0-9]+)$/);
-  const start = numeric ? Number(numeric[2]) : 1;
-  if (count > 1 && !Number.isSafeInteger(start + count - 1)) throw new Error('起始编号过长，请缩短后重试。');
-  const stem = `${prefix}${fields.separator}${type[0]}`;
-  return Array.from({ length: count }, (_, index) => {
-    const suffix = count === 1 ? code : numeric
-      ? `${numeric[1]}${String(start + index).padStart(numeric[2].length, '0')}`
-      : `${code}${String(index + 1).padStart(2, '0')}`;
-    return `${stem}${suffix && type[2] ? fields.separator : ''}${suffix}`;
-  });
-}
-
-
 const { entrypoints } = require('uxp');
 let panel;
 entrypoints.setup({panels:{layerOrganizer:{
   show() {
-    if (!panel) panel = require('./panel.js')(createPhotoshopHost(require('photoshop')),resourceTypes,standardNames);
+    if (!panel) panel = require('./panel.js')(createPhotoshopHost(require('photoshop')));
     panel.show();
   },
   hide() { if (panel) panel.hide(); }

@@ -62,7 +62,7 @@ async function checkUxp(major) {
     }}};
   const host=require('../LayerOrganizerUXP/actions.js')(ps,{});
   const snap=await host.snapshot(doc);snap.frame=region;
-  const rows=rules.readRows(snap,'frame');
+  const rows=rules.readRows(snap);
   const ids=rows.filter(r=>!r.pending && !r.disabled).map(r=>r.id);
   assert.equal(ids.length,513);
   assert.deepEqual(ids,[395,394,2,...many.map(r=>r.id)]);
@@ -74,17 +74,47 @@ async function checkUxp(major) {
   assert.deepEqual(rules.groupPlan(snap,new Set([396,395,394])).ids,[396,395,394]);
   assert.equal(rules.groupPlan(snap,new Set([396,395,394])).reason,'');
   failBatch=true;
-  await assert.rejects(host.pick(doc.id,ids,'frame',[],region),/interrupted/);
+  await assert.rejects(host.pick(doc.id,ids,region),/interrupted/);
   assert.deepEqual(selected,[3]);
   batches.length=0;
-  assert.equal(await host.pick(doc.id,ids,'frame',[],region),513);
+  assert.equal(await host.pick(doc.id,ids,region),513);
   assert.deepEqual(selected,ids);
   assert.ok(batches.length>1 && batches.reduce((n,k)=>n+k,0)===513);
-  await assert.rejects(host.pick(doc.id,[396,394],'frame',[],region),/清单已变化/);
-  await host.pick(doc.id,[396,394],'frame',[],region,[396]);
+  await assert.rejects(host.pick(doc.id,[396,394],region),/清单已变化/);
+  await host.pick(doc.id,[396,394],region,[396]);
   assert.deepEqual(selected,[396,394]);
   const oldFrame=region;region=box(101,120);
-  await assert.rejects(host.pick(doc.id,ids,'frame',[],oldFrame),/选区已变化/);
+  await assert.rejects(host.pick(doc.id,ids,oldFrame),/选区已变化/);
+}
+
+function checkSpecRules() {
+  const names=require('../LayerOrganizerUXP/naming.js');
+  const match=names.suggestions('YY_YY-T');
+  assert.deepEqual(match.map(v=>v.type),['tab','tanchuang','title','title_di']);
+  assert.equal(match[0].stem,'YY_YY-tab');
+  const batch=(term,code='01')=>names.standardNames(3,{...term,code});
+  assert.deepEqual(batch(match[0]),['YY_YY-tab-01','YY_YY-tab-02','YY_YY-tab-03']);
+  assert.deepEqual(batch(match[2],'A09'),['YY_YY-titleA09','YY_YY-titleA10','YY_YY-titleA11']);
+  for(const separator of ['-','_','.','']) {
+    const exact=names.suggestions('yyyy'+separator+'TITLE_DI')[0];
+    assert.equal(exact.type,'title_di');assert.equal(exact.prefix,'yyyy');assert.equal(exact.separator,separator);
+  }
+  assert.deepEqual(names.suggestions('yyyy-zzz'),[]);
+  assert.equal(names.suggestions('yyyy-zzz',true).length,15);
+  const layer=(id,b,extra={})=>({id,parents:[],bounds:b,empty:false,...extra});
+  const visible=box(2,8), outside=box(20,40);
+  const group=layer(20,outside,{group:true}), child=layer(21,visible,{parents:[20]});
+  const siblings=[layer(1,null,{empty:true}),layer(2,visible),layer(3,null,{empty:true}),
+    layer(4,null,{empty:true}),layer(5,visible),layer(6,null,{empty:true}),layer(7,outside),group];
+  const snap={frame,rows:[...siblings,child],containers:[{layers:siblings},{layers:[child]}]};
+  const rows=rules.readRows(snap);
+  assert(rows.find(r=>r.id===20).contextOnly);
+  assert(rows.find(r=>r.id===20).disabled);
+  assert.deepEqual(rows.filter(r=>!r.disabled).map(r=>r.id),[2,5,21]);
+  assert.deepEqual(rules.relatedEmpties(snap,rows).map(r=>[r.id,r.leftHit,r.rightHit]),[[3,2,5],[4,2,5]]);
+  siblings[3].empty=false;
+  assert.deepEqual(rules.relatedEmpties(snap,rows),[]);
+  snap.frame=null;assert.deepEqual(rules.readRows(snap),[]);
 }
 
 function checkJsx() {
@@ -119,7 +149,7 @@ function checkJsx() {
 }
 
 (async()=>{
-  checkJsx();
+  checkSpecRules();checkJsx();
   for(const major of [22,23,24]) await checkUxp(major);
   console.log('PASS: 513 confirmed picks at 85%, 84% excluded, manual pending clip, folder locks, verified selection and rollback on API 1/2; prior JSX selection preserved');
 })().catch(err=>{console.error(err);process.exitCode=1;});
