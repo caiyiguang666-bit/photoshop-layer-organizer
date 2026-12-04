@@ -97,3 +97,10 @@ input[type=text]{height:29px;color:#f1f4f2;background:#1b1d1f;border:1px solid #
 .clean-thumb{background:#393d3b;color:#c7cfca;font-size:11px;padding:4px;min-height:46px}
 .clean-thumb img{max-width:100%;max-height:82px;object-fit:contain}.compare-tree{white-space:pre-wrap;font-size:11px}.compare-card small{color:#b7c0b9}
 #custom-color{width:100%;margin:4px 0}.narrow #clean-scroll{padding:6px 8px}
+
+/* An independent native scroll target also works on hosts that omit wheel events. */
+#zoom-input{position:absolute;left:0;top:0;bottom:0;right:-28px;overflow-x:hidden;overflow-y:scroll;overscroll-behavior:contain;background:transparent}
+#zoom-track{height:8192px;width:1px;flex-shrink:0;pointer-events:none}
+#stage,#preview-area{overscroll-behavior:contain}
+.layer-row.is-checked{background:#2b3933}.layer-row.is-checked.focus{background:#354a40}
+.layer-row.focus .layer-name{font-weight:600}.layer-row .layer-name{cursor:pointer}
