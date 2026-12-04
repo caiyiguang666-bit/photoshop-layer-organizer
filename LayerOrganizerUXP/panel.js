@@ -30,36 +30,29 @@ module.exports=function mount(host){
     img.style.width=iw+'px';img.style.height=ih+'px';img.style.left=((w-iw)/2+panX)+'px';img.style.top=((h-ih)/2+panY)+'px';
     stage.style.cursor=zoom>1?'grab':'default';
   }
-  async function preview(id){
-    const ticket=++previewTicket,row=rows.find(r=>r.id===id);
-    focus=id;picture=null;
+  let previewTimer;
+  function preview(){
+    const ticket=++previewTicket;
+    clearTimeout(previewTimer);
+    const request={ids:Array.from(checked),listed:rows.filter(r=>!r.contextOnly).map(r=>r.id)};
     const frame=hasRead&&doc&&doc.frame;
-    el('preview-title').textContent=row?'图层预览':'选区预览';
-    show(el('show-frame'),!!row,'block');
-    el('empty-preview').textContent=frame?'正在读取预览…':'请先在画布上框选';fit();
-    if(!frame)return;
-    let detail='';
-    const activeDoc=doc;
-    try{
-      let p;
-      if(row){
-        try{p=await host.resource(activeDoc,row);}catch(error){detail=error.message||String(error);}
-        if(ticket!==previewTicket)return;
-        if(!p||!p.src)el('preview-title').textContent='选区预览（整框）';
+    picture=null;fit();
+    el('empty-preview').textContent=!frame?'请先在画布上框选':!request.ids.length?'勾选图层即可预览':'正在读取勾选资源…';
+    if(!frame||!request.ids.length)return;
+    const source=doc;
+    const wanted=()=>ticket===previewTicket&&visible;
+    previewTimer=setTimeout(async()=>{
+      if(!wanted())return;
+      try{
+        const p=await host.resource(source,request,wanted);
+        if(!wanted())return;
+        if(!p||!p.src){el('empty-preview').textContent='勾选的图层没有可预览像素';return;}
+        picture=p;el('resource').setAttribute('src',p.src);fit();
+      }catch(error){
+        if(wanted())el('empty-preview').textContent='预览失败 · '+(error.message||String(error));
       }
-      if(!p||!p.src)p=await host.resource(activeDoc,null);
-      if(ticket!==previewTicket)return;
-      if(!p||!p.src)throw new Error('选区内没有可显示的像素。');
-      picture=p;el('resource').setAttribute('src',p.src);fit();
-      el('preview-title').setAttribute('title',detail||el('preview-title').textContent);
-    }catch(error){
-      if(ticket!==previewTicket)return;
-      const message=error.message||String(error);
-      el('empty-preview').textContent='预览失败 · '+message;
-      el('empty-preview').setAttribute('title',message);
-    }
+    },100);
   }
-  el('show-frame').addEventListener('click',()=>{focus=null;renderRows();preview(null);});
   el('fit').addEventListener('click',fit);
   el('stage').addEventListener('wheel',e=>{
     if(!picture||!e.deltaY)return;e.preventDefault();e.stopPropagation();
@@ -97,7 +90,7 @@ module.exports=function mount(host){
       const hits=next.filter(r=>!r.contextOnly&&!r.pending&&!r.disabled).length;
       status(!fresh.frame?'请先在画布上框选。':'已读取选区 '+Math.round(fresh.frame.right-fresh.frame.left)+' × '+Math.round(fresh.frame.bottom-fresh.frame.top)+' px，达到 85% 的可选图层 '+hits+' 个。');
     }
-    render();preview(focus);
+    render();preview();
   }
   async function work(action, allowNewDocument=false){
     if(busy)return;busy=true;footer();
@@ -105,7 +98,10 @@ module.exports=function mount(host){
       const active=await host.current();
       if(!allowNewDocument&&(!doc||!active||active.id!==doc.id)){await refresh();return;}
       await action();
-    }catch(error){status(error.message||String(error),true);}
+    }catch(error){
+      const message=error.message||String(error);status(message,true);
+      if(dialog==='group'){el('dialog-info').className='dialog-error';el('dialog-info').textContent=message;}
+    }
     finally{
       busy=false;
       if(batch)footer();
@@ -153,7 +149,7 @@ module.exports=function mount(host){
       }
       if(!r.contextOnly){
         const box=make('input');box.setAttribute('type','checkbox');box.setAttribute('aria-label','勾选 '+r.name);box.checked=checked.has(r.id);box.disabled=r.disabled||busy;
-        box.addEventListener('change',()=>{if(busy)return;box.checked?checked.add(r.id):checked.delete(r.id);created=null;counts();footer();});row.appendChild(box);
+        box.addEventListener('change',()=>{if(busy)return;box.checked?checked.add(r.id):checked.delete(r.id);created=null;counts();footer();preview();});row.appendChild(box);
       }
       if(r.group||r.clipped)row.appendChild(make('span','kind',r.group?'▱':'↳'));
       if(editing&&editing.id===r.id){
@@ -161,7 +157,7 @@ module.exports=function mount(host){
         inp.addEventListener('input',()=>{editing.value=inp.value;openOptions(inp,'inline');});
         inp.addEventListener('keydown',e=>editKey(e,inp,'inline'));
       }else{
-        const name=button('layer-name',r.name,r.path,()=>{const changed=!!editing;if(changed)stopEdit();focus=r.id;if(changed)renderRows();else{for(const line of Array.from(list.children))line.classList.remove('focus');row.classList.add('focus');}preview(r.id);});
+        const name=button('layer-name',r.name,r.path,()=>{const changed=!!editing;if(changed)stopEdit();focus=r.id;if(changed)renderRows();else{for(const line of Array.from(list.children))line.classList.remove('focus');row.classList.add('focus');}});
         name.addEventListener('dblclick',()=>startEdit(r));row.appendChild(name);
       }
       if(r.group){
@@ -178,7 +174,7 @@ module.exports=function mount(host){
   function toggleAll(){
     if(busy)return;const eligible=rows.filter(r=>!r.disabled&&!r.pending);
     if(eligible.some(r=>!checked.has(r.id)))eligible.forEach(r=>checked.add(r.id));else checked.clear();
-    created=null;render();
+    created=null;render();preview();
   }
   el('all').addEventListener('change',toggleAll);el('all-label').addEventListener('click',toggleAll);
   el('frame').addEventListener('click',()=>work(()=>refresh(true),true));
@@ -301,14 +297,14 @@ module.exports=function mount(host){
   }));
   function closeDialog(keep){
     if(dialog==='blanks'&&keep)dismissed=true;
-    dialog=null;show(el('veil'),false);render();
+    dialog=null;show(el('veil'),false);render();if(!busy)preview();
   }
   function blankCount(){
     el('dialog-info').textContent='已选 '+blankIds.size+' / '+candidates.length+' 层';
     el('confirm').textContent='删除 '+blankIds.size+' 层';el('confirm').disabled=!blankIds.size||busy;
   }
   function openDialog(type){
-    if(busy||!doc)return;stopEdit();dialog=type;const body=el('dialog-body');body.innerHTML='';
+    if(busy||!doc)return;stopEdit();previewTicket++;clearTimeout(previewTimer);dialog=type;el('dialog-info').className='';const body=el('dialog-body');body.innerHTML='';
     el('confirm').className=type==='blanks'?'danger':'primary';show(el('veil'),true,'flex');
     if(type==='blanks'){
       el('dialog-title').textContent='删除空白图层？';el('cancel').textContent='全部保留';
@@ -323,26 +319,66 @@ module.exports=function mount(host){
       el('cancel').textContent='取消';el('confirm').textContent='创建分组';
       const field=make('input');field.id='group-name';field.setAttribute('type','text');field.setAttribute('aria-label','组名');field.value='图层组';
       field.addEventListener('input',()=>el('confirm').disabled=!field.value.trim());body.appendChild(field);
+      field.addEventListener('keydown',e=>{
+        if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();submitDialog();}
+      });
       const label=make('label','review-line'),c=make('input');c.id='group-lock';c.setAttribute('type','checkbox');label.appendChild(c);label.appendChild(make('span','','创建后锁定'));body.appendChild(label);
-      el('confirm').disabled=false;field.focus();if(field.select)field.select();
+      const refs=new Map(doc.rows.map(r=>[r.id,r]));
+      const related=make('input');related.id='group-related';related.setAttribute('type','checkbox');
+      if(plan.missing.length){
+        const choice=make('label','review-line');choice.appendChild(related);
+        choice.appendChild(make('span','','同时移动剪切关联层（'+plan.missing.map(id=>refs.get(id).name).join('、')+'）'));body.appendChild(choice);
+      }
+      const summary=make('div','group-summary');body.appendChild(summary);
+      function describe(){
+        const p=rules.groupPlan(doc,checked,related.checked);
+        el('dialog-info').textContent=p.reason||'将移动 '+p.ids.length+' 项到同一个新组';
+        summary.textContent=(p.relocate?'归入共同父级「'+(p.parent?refs.get(p.parent).name:'文档顶层')+'」。跨位置移动可能改变遮挡或继承的效果。 ':'')+
+          (p.partial?'分开的剪切关系将解除。 ':'')+p.ids.map(id=>refs.get(id).name).join('、');
+        el('confirm').disabled=!field.value.trim()||!!p.reason;
+      }
+      related.addEventListener('change',describe);field.addEventListener('input',describe);describe();
+      field.focus();if(field.select)field.select();
     }
   }
   el('blanks').addEventListener('click',()=>openDialog('blanks'));
   el('cancel').addEventListener('click',()=>{if(!busy)closeDialog(true);});
   el('create').addEventListener('click',()=>{if(created){work(async()=>{await host.locateGroup(doc.id,created.id);status('已在 PS 中定位「'+created.name+'」。');});}else openDialog('group');});
-  el('confirm').addEventListener('click',()=>work(async()=>{
-    if(dialog==='blanks'){
-      const chosen=candidates.filter(r=>blankIds.has(r.id));
-      try{const n=await host.deleteEmpty(doc.id,chosen,doc.frame);closeDialog(false);await refresh();status('已删除 '+n+' 个空白层。');}
-      catch(e){closeDialog(false);await refresh();throw e;}
-    }else if(dialog==='group'){
-      const plan=rules.groupPlan(doc,checked);if(plan.reason)throw new Error(plan.reason);
-      try{
-        created=await host.group(doc.id,plan.ids,el('group-name').value,el('group-lock').checked,{frame:doc.frame,manualPending:manual(),parent:plan.parent});
-        closeDialog(false);await refresh();status('已创建「'+created.name+'」。');
-      }catch(e){el('dialog-info').textContent=e.message;throw e;}
+  async function submitDialog(){
+    if(busy || !dialog || el('confirm').disabled)return;
+    const type=dialog;
+    const name=type==='group'?el('group-name').value.trim():'';
+    const lock=type==='group'&&!!el('group-lock').checked;
+    el('confirm').disabled=true;el('cancel').disabled=true;
+    if(type==='group'){el('confirm').textContent='创建中…';el('dialog-info').textContent='正在 Photoshop 中创建分组…';}
+    try{
+      await work(async()=>{
+        if(dialog==='blanks'){
+          const chosen=candidates.filter(r=>blankIds.has(r.id));
+          try{const n=await host.deleteEmpty(doc.id,chosen,doc.frame);closeDialog(false);await refresh();status('已删除 '+n+' 个空白层。');}
+          catch(e){closeDialog(false);await refresh();throw e;}
+        }else if(dialog==='group'){
+          const includeRelated=!!(el('group-related')&&el('group-related').checked);
+          const plan=rules.groupPlan(doc,checked,includeRelated);if(plan.reason)throw new Error(plan.reason);
+          const shape=JSON.stringify([plan.ids,plan.paths,plan.parent,plan.anchor,plan.affected,plan.missing]);
+          const result=await host.group(doc.id,plan.requested,name,lock,{frame:doc.frame,manualPending:manual(),includeRelated,shape});
+          created=result;closeDialog(false);await refresh();status('已创建「'+result.name+'」。');
+        }
+      });
+    }finally{
+      el('cancel').disabled=false;
+      if(dialog==='group'){el('confirm').textContent='创建分组';el('confirm').disabled=!el('group-name').value.trim();}
+      else if(dialog==='blanks')blankCount();
     }
-  }));
+  }
+  let pointerSubmitTimer;
+  el('confirm').addEventListener('click',()=>{clearTimeout(pointerSubmitTimer);submitDialog();});
+  el('confirm').addEventListener('pointerup',e=>{
+    if(dialog!=='group' || (e.button!==0&&e.button!==undefined))return;
+    const field=el('group-name');
+    clearTimeout(pointerSubmitTimer);
+    pointerSubmitTimer=setTimeout(()=>{if(dialog==='group'&&field===el('group-name'))submitDialog();},120);
+  });
   function layout(){
     const w=el('panel').clientWidth;if(lastWidth===w)return;lastWidth=w;el('panel').className=w<=300?'narrow':'';draw();
   }

@@ -32,9 +32,10 @@ function createPhotoshopHost(photoshop) {
   const host={};
   for(const name of Object.keys(actions))host[name]=(...args)=>enqueue(()=>actions[name](...args));
   delete host.runCommand;
-  host.resource=(doc,row)=>{
+  host.resource=(doc,request,wanted)=>{
     const ticket=++latest;
-    return enqueue(()=>ticket===latest?render(doc,row,()=>ticket===latest):null);
+    const current=()=>ticket===latest&&wanted();
+    return enqueue(()=>current()?render(doc,request,current):null);
   };
   return host;
 }

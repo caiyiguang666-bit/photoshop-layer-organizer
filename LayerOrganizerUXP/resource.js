@@ -1,4 +1,4 @@
-// Render the marquee composite or one isolated resource, including on Photoshop 22.x.
+// Render checked resources on a transparent temporary copy, including on Photoshop 22.x.
 // All visibility, clipping, sizing and file operations target a uniquely named temporary copy.
 const {area, intersection, parentOf} = require('./model.js');
 
@@ -21,6 +21,47 @@ function pngPicture(buffer) {
   return {width,height,src:'data:image/png;base64,'+parts.join('')};
 }
 
+function isolationPlan(snapshot,request){
+  const ids=new Set(request.ids),listed=new Set(request.listed),keep=new Set(),wholeGroups=new Set(),parentsWithEntries=new Set();
+  const index=new Map(snapshot.rows.map(row=>[row.id,row]));
+  if([...ids].some(id=>!index.has(id)))throw new Error('图层列表已变化，请重新读取。');
+  for(const r of snapshot.rows)if(listed.has(r.id))for(const id of r.parents)parentsWithEntries.add(id);
+  const bases=new Map();
+  for(const c of snapshot.containers){
+    let base=null;
+    for(let i=c.layers.length-1;i>=0;i--){
+      const r=c.layers[i];
+      if(!r.clipped)base=r;
+      else if(base)bases.set(r.id,base);
+    }
+  }
+  const layerBounds=r=>area(r.effectBounds)?r.effectBounds:r.bounds;
+  let bounds=null;
+  for(const r of snapshot.rows){
+    const explicit=ids.has(r.id),inherited=wholeGroups.has(parentOf(r))&&r.ownVisible&&!listed.has(r.id);
+    if(r.inherited || !(explicit||inherited))continue;
+    if(r.group){
+      if(!r.artboard && (inherited||!parentsWithEntries.has(r.id)))wholeGroups.add(r.id);
+      continue;
+    }
+    if(r.empty)continue;
+    keep.add(r.id);for(const id of r.parents)keep.add(id);
+    let b=layerBounds(r);
+    for(const id of [r.id,...r.parents]){
+      if(!index.get(id).clipped)continue;
+      const base=bases.get(id);
+      if(!base)throw new Error('剪切蒙版缺少底层，请重新读取。');
+      b=area(b)?intersection(b,layerBounds(base)):layerBounds(base);
+      if(!area(b))break;
+    }
+    if(area(b))bounds=bounds?{left:Math.min(bounds.left,b.left),top:Math.min(bounds.top,b.top),
+      right:Math.max(bounds.right,b.right),bottom:Math.max(bounds.bottom,b.bottom)}:b;
+  }
+  const clips=snapshot.rows.filter(r=>keep.has(r.id)&&r.clipped&&!keep.has(bases.get(r.id).id))
+    .map(member=>({member,base:bases.get(member.id)})).sort((a,b)=>b.member.depth-a.member.depth);
+  return {keep,bounds,clips};
+}
+
 module.exports = function createResourceRenderer(ps,storage,actions){
   const docRef=id=>({_ref:'document',_id:id}), layerRef=id=>({_ref:'layer',_id:id});
   const activeLayer={_ref:'layer',_enum:'ordinal',_value:'targetEnum'};
@@ -35,62 +76,16 @@ module.exports = function createResourceRenderer(ps,storage,actions){
     return out;
   }
 
-  async function directPixels(doc,layer,bounds){
-    const imaging=ps.imaging;
-    if(!imaging || !imaging.getPixels || !imaging.createImageDataFromBuffer)return null;
-    const width=bounds.right-bounds.left,height=bounds.bottom-bounds.top;
-    const targetSize=width>=height?{width:Math.min(768,Math.ceil(width))}:{height:Math.min(768,Math.ceil(height))};
-    const raw=await imaging.getPixels({documentID:doc.id,...(layer?{layerID:layer.id}:{}),sourceBounds:bounds,targetSize,
-      colorSpace:'RGB',colorProfile:'sRGB IEC61966-2.1',componentSize:8,applyAlpha:false});
-    const data=raw.imageData;
-    try {
-      if(data.components!==3 && data.components!==4)return null;
-      // Imaging can trim transparent edges. Keep the full marquee's framing via the PNG path in that case.
-      if(!layer && raw.sourceBounds && (!['left','top','right','bottom'].every(k=>raw.sourceBounds[k]===bounds[k])))return null;
-      let output=data;
-      if(data.components===4){
-        const rgba=await data.getData({chunky:true}),rgb=new Uint8Array(data.width*data.height*3);
-        for(let i=0,j=0;i<rgba.length;i+=4){
-          const a=rgba[i+3]/255;
-          for(let k=0;k<3;k++)rgb[j++]=Math.round(rgba[i+k]*a+119*(1-a));
-        }
-        output=await imaging.createImageDataFromBuffer(rgb,{width:data.width,height:data.height,components:3,colorSpace:'RGB',colorProfile:'sRGB IEC61966-2.1'});
-      }
-      try{
-        const encoded=await imaging.encodeImageData({imageData:output,base64:true});
-        return {src:'data:image/jpeg;base64,'+encoded,width:data.width,height:data.height};
-      }finally{if(output!==data)output.dispose();}
-    }finally{data.dispose();}
-  }
-
-  async function render(source,row,stillWanted,execution){
+  async function render(source,request,stillWanted,execution){
+    if(!request || !request.ids.length || !stillWanted())return null;
     const current=await actions.current();
-    if(!current || current.id!==source.id || !stillWanted())return null;
-    const original=row?await actions.snapshot(current):null;
-    const target=row?original.rows.find(r=>r.id===row.id):null;
-    if(row&&(!target || target.empty || (!target.group && target.kind===2)))return null;
-    const byId=new Map(original?original.rows.map((r,i)=>[r.id,i]):[]);
-    const path=target?target.parents.concat(target.id):[];
-    const clips=[];
-    for(const id of path){
-      const member=original.rows[byId.get(id)];
-      if(!member.clipped)continue;
-      const siblings=original.containers.find(c=>c.parent===parentOf(member)).layers;
-      const base=siblings.slice(siblings.findIndex(r=>r.id===id)+1).find(r=>!r.clipped);
-      if(!base)throw new Error('无法确定剪切底层。');
-      clips.push({member,base});
-    }
-    const layerBounds=r=>area(r.effectBounds)?r.effectBounds:r.bounds;
-    let bounds=target?layerBounds(target):source.frame;
-    if(target && !area(bounds) && clips.length)bounds=layerBounds(clips[clips.length-1].base);
-    for(const {base} of clips)bounds=intersection(bounds,layerBounds(base));
-    bounds=intersection(bounds,{left:0,top:0,right:source.width,bottom:source.height});
+    if(!current || current.id!==source.id)return null;
+    const original=await actions.snapshot(current);
+    const plan=isolationPlan(original,request);
+    const byId=new Map(original.rows.map((r,i)=>[r.id,i]));
+    const hasBoards=original.rows.some(r=>r.artboard);
+    const bounds=hasBoards?plan.bounds:intersection(plan.bounds,{left:0,top:0,right:source.width,bottom:source.height});
     if(!area(bounds))return null;
-
-    if(!target || (target.kind===1 && !target.group && !target.parents.length && !target.clipped && !target.hasEffects && !target.hasMask &&
-        target.opacity===255 && target.fillOpacity===255 && target.blend==='normal')){
-      try{const fast=await directPixels(source,target,bounds);if(fast)return fast;}catch(_){/* Use the native PNG renderer when imaging is unavailable. */}
-    }
     const token='LO-preview-'+Date.now().toString(36)+'-'+(++serial);
     const temp=await storage.localFileSystem.getTemporaryFolder();
     let copyId=null,file=null;
@@ -113,10 +108,10 @@ module.exports = function createResourceRenderer(ps,storage,actions){
       if(!stillWanted() || (await actions.current()).id!==source.id)return null;
       let ownedId;
       if(typeof current.duplicate==='function'){
-        const duplicate=await current.duplicate(token,!target);
+        const duplicate=await current.duplicate(token,false);
         ownedId=duplicate && duplicate.id;
       }else{
-        await play([{_obj:'duplicate',_target:[docRef(source.id)],name:token,...(!target?{merged:true}:{})}]);
+        await play([{_obj:'duplicate',_target:[docRef(source.id)],name:token}]);
       }
       const copy=await actions.current();
       if(!copy || copy.id===source.id || !(Number.isInteger(ownedId)?copy.id===ownedId:
@@ -126,38 +121,38 @@ module.exports = function createResourceRenderer(ps,storage,actions){
       if(execution && execution.hostControl && typeof execution.hostControl.registerAutoCloseDocument==='function')
         await execution.hostControl.registerAutoCloseDocument(copyId);
       if(!stillWanted())return null;
-      if(target){
-        const snap=await actions.snapshot(copy);
-        if(original.rows.length!==snap.rows.length || original.rows.some((v,i)=>{
-          const c=snap.rows[i];return v.name!==c.name || v.group!==c.group || v.depth!==c.depth || v.clipped!==c.clipped;
-        }))throw new Error('图层结构发生变化。');
-        const copied=id=>snap.rows[byId.get(id)].id;
-        const keep=new Set(path), ops=[noSelection()];
-        // Hide only sibling branches of the focus path. Group descendants retain their own visibility.
-        for(const r of original.rows){
-          if(keep.has(r.id)){
-            if(!r.ownVisible)ops.push(visible(copied(r.id),true));
-          }else if(r.ownVisible && (!r.parents.length || (keep.has(parentOf(r)) && parentOf(r)!==target.id))){
-            ops.push(visible(copied(r.id),false));
-          }
-        }
-        for(let i=0;i<ops.length;i+=128){if(!stillWanted())return null;await inCopy(ops.slice(i,i+128));}
-        for(const {member,base} of clips.reverse()){
-          if(!stillWanted())return null;
-          const memberId=copied(member.id),baseId=copied(base.id);
-          await inCopy([select(memberId),{_obj:'ungroupEvent',_target:targetRef(memberId)}]);
-          if(base.background)continue;
-          // Bake each object's own masks and styles before using the base alpha as a mask.
-          const isolated=await smart(memberId);
+      const snap=await actions.snapshot(copy);
+      if(original.rows.length!==snap.rows.length || original.rows.some((v,i)=>{
+        const c=snap.rows[i];return v.name!==c.name || v.group!==c.group || v.depth!==c.depth || v.clipped!==c.clipped;
+      }))throw new Error('图层结构发生变化。');
+      const copied=id=>snap.rows[byId.get(id)].id;
+      const ops=[noSelection()];
+      for(const r of original.rows){
+        if(plan.keep.has(r.id)){
+          if(!r.ownVisible)ops.push(visible(copied(r.id),true));
+          if(r.artboard)ops.push({_obj:'editArtboardEvent',_target:targetRef(copied(r.id)),
+            artboard:{_obj:'artboard',artboardBackgroundType:3},changeBackground:1});
+        }else if(r.ownVisible && (!r.parents.length || plan.keep.has(parentOf(r))))ops.push(visible(copied(r.id),false));
+      }
+      for(let i=0;i<ops.length;i+=128){if(!stillWanted())return null;await inCopy(ops.slice(i,i+128));}
+      const mattes=new Map();
+      for(const {member,base} of plan.clips){
+        if(!stillWanted())return null;
+        const memberId=copied(member.id),baseId=copied(base.id);
+        await inCopy([select(memberId),{_obj:'ungroupEvent',_target:targetRef(memberId)}]);
+        if(base.background)continue;
+        const isolated=await smart(memberId);
+        let matte=mattes.get(base.id);
+        if(!matte){
           await inCopy([visible(baseId,true)]);
-          const matte=await smart(baseId);
-          await inCopy([
-            {_obj:'set',_target:[selection,docRef(copyId)],to:{_ref:'channel',_enum:'channel',_value:'transparencyEnum'}},
-            visible(matte,false),select(isolated),
-            {_obj:'make',new:{_class:'channel'},at:{_ref:'channel',_enum:'channel',_value:'mask'},
-              using:{_enum:'userMaskEnabled',_value:'revealSelection'}},noSelection()
-          ]);
-        }
+          matte=await smart(baseId);mattes.set(base.id,matte);
+        }else await inCopy([visible(matte,true),select(matte)]);
+        await inCopy([
+          {_obj:'set',_target:[selection,docRef(copyId)],to:{_ref:'channel',_enum:'channel',_value:'transparencyEnum'}},
+          visible(matte,false),select(isolated),
+          {_obj:'make',new:{_class:'channel'},at:{_ref:'channel',_enum:'channel',_value:'mask'},
+            using:{_enum:'userMaskEnabled',_value:'revealSelection'}},noSelection()
+        ]);
       }
       if(!stillWanted())return null;
       const left=Math.floor(bounds.left),top=Math.floor(bounds.top),right=Math.ceil(bounds.right),bottom=Math.ceil(bounds.bottom);
@@ -187,5 +182,7 @@ module.exports = function createResourceRenderer(ps,storage,actions){
       finally{if(file)await file.delete();}
     }
   }
-  return (source,row,stillWanted=()=>true)=>actions.runCommand('读取预览',ctx=>render(source,row,stillWanted,ctx));
+  return (source,request,stillWanted=()=>true)=>actions.runCommand('读取预览',ctx=>render(source,request,stillWanted,ctx));
 };
+
+module.exports.isolationPlan=isolationPlan;

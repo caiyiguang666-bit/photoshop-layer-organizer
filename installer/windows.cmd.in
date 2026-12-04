@@ -41,7 +41,7 @@ try {
     } finally { $archive.Dispose() }
 
     $manifest = [Text.Encoding]::UTF8.GetString($files['manifest.json']) | ConvertFrom-Json
-    if ($files.Count -ne 15 -or $manifest.version -ne '@PLUGIN_VERSION@' -or $manifest.id -ne '@PLUGIN_ID@' -or $manifest.main -ne 'index.html') {
+    if ($files.Count -ne 16 -or $manifest.version -ne '@PLUGIN_VERSION@' -or $manifest.id -ne '@PLUGIN_ID@' -or $manifest.main -ne 'index.html') {
         throw 'The plug-in package is incorrect or incomplete.'
     }
 

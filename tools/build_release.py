@@ -42,7 +42,7 @@ def build(output_dir):
     files = {path.relative_to(PLUGIN).as_posix(): path.read_bytes()
              for path in sorted(PLUGIN.rglob("*")) if path.is_file()}
     expected = {"main.js", "actions.js", "panel.js", "model.js", "naming.js", "resource.js",
-                "manifest.json", "index.html", "styles.css"}
+                "manifest.json", "index.html", "styles.css", "icons/checkerboard.png"}
     expected.update(f"icons/{name}{scale}.png" for name in ("panel-dark", "panel-light", "plugin") for scale in ("", "@2x"))
     if set(files) != expected:
         raise ValueError("安装文件列表不完整。")

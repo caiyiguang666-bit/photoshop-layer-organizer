@@ -67,30 +67,37 @@ function relatedEmpties(snapshot,hits) {
   return result;
 }
 
-function groupPlan(snapshot, checks) {
-  const chosen = snapshot.rows.filter(r=>checks.has(r.id) && !r.parents.some(id=>checks.has(id)));
-  const ids = chosen.map(r=>r.id);
-  const error = (message,missing) => ({ids,reason:message,missing:missing || []});
-  if (!chosen.length) return error('请勾选同级图层。');
-  const parent=parentOf(chosen[0]);
-  if(chosen.some(r=>parentOf(r)!==parent)) return error('所选图层跨父级，请调整勾选。');
-  const siblings=snapshot.rows.filter(r=>parentOf(r)===parent);
-  const selected=new Set(ids), missing=[];
-  let chain=[];
-  for(const r of siblings) {
-    chain.push(r.id);
-    if(!r.clipped) {
-      if(chain.length>1 && chain.some(id=>selected.has(id))) missing.push(...chain.filter(id=>!selected.has(id)));
+function groupPlan(snapshot, checks, includeRelated=false) {
+  const roots=set=>snapshot.rows.filter(r=>set.has(r.id)&&!r.parents.some(id=>set.has(id)));
+  const chosen=roots(checks),requested=chosen.map(r=>r.id),chosenIds=new Set(requested),missing=[],affected=[];
+  const result={ids:requested,requested,missing,affected,reason:'',relocate:false};
+  if(!chosen.length)return {...result,reason:'请先勾选要分组的图层。'};
+  for(const container of snapshot.containers){
+    let chain=[];
+    for(const r of container.layers){
+      chain.push(r);
+      if(r.clipped)continue;
+      if(chain.length>1 && chain.some(row=>chosenIds.has(row.id))){
+        affected.push(...chain.slice(0,-1).map(row=>({id:row.id,base:r.id})));
+        missing.push(...chain.filter(row=>!chosenIds.has(row.id)).map(row=>row.id));
+      }
       chain=[];
     }
   }
-  if(chain.some(id=>selected.has(id))) return error('剪切关系没有可用底层。',chain);
-  if(missing.length) return error('请同时勾选剪切层及其底层。',missing);
-  if(chosen.length<2) return error('至少勾选两个可移动项。');
-  if(chosen.some(r=>r.locked || r.background) || snapshot.rows.some(r=>r.locked && r.parents.some(id=>selected.has(id))))
-    return error('所选图层或其子层受保护，无法移动。');
-  const start=siblings.findIndex(r=>r.id===ids[0]);
-  if(!sameItems(siblings.slice(start,start+ids.length).map(r=>r.id),ids)) return error('所选图层不连续，请调整勾选。');
-  return {ids,start,parent,reason:'',missing:[]};
+  const moved=new Set(includeRelated?requested.concat(missing):requested);
+  const items=roots(moved);
+  result.ids=items.map(r=>r.id);
+  if(items.some(r=>r.locked||r.background||r.artboard) || snapshot.rows.some(r=>r.locked&&r.parents.some(id=>moved.has(id))))
+    return {...result,reason:'请取消勾选受保护的图层、画板或含锁定子层的组。'};
+  const common=items[0].parents.filter((id,i)=>items.every(r=>r.parents[i]===id));
+  result.parent=common.length?common[common.length-1]:null;
+  result.anchor=items[0].parents[common.length]||items[0].id;
+  const siblings=snapshot.rows.filter(r=>parentOf(r)===result.parent);
+  const at=siblings.findIndex(r=>r.id===result.ids[0]);
+  result.relocate=items.some(r=>parentOf(r)!==result.parent)||at<0||
+    !sameItems(siblings.slice(at,at+items.length).map(r=>r.id),result.ids);
+  result.partial=!includeRelated&&missing.length>0;
+  result.paths=items.map(r=>[r.id,r.parents.slice()]);
+  return result;
 }
 module.exports={area,intersection,covers,sameItems,readRows,groupPlan,parentOf,sameFrame,relatedEmpties};

@@ -13,7 +13,7 @@ function createActionHost(ps, helpers, apiVersion) {
   const docRef = id => ({ _ref: 'document', _id: id });
   const layerRef = id => ({ _ref: 'layer', _id: id });
   const props = ['layerID','name','layerSection','layerKind','visible','background','group','layerLocking',
-    'bounds','boundsNoEffects','boundsNoMask','hasUserMask','hasVectorMask','hasFilterMask','layerEffects','mode','opacity','fillOpacity'];
+    'bounds','boundsNoEffects','boundsNoMask','hasUserMask','hasVectorMask','hasFilterMask','layerEffects','mode','opacity','fillOpacity','artboardEnabled','artboard'];
   const rules = require('./model.js');
   async function current() {
     if (!app.documents.length) return null;
@@ -77,7 +77,7 @@ function createActionHost(ps, helpers, apiVersion) {
       const visible = d.visible === true && !parent.hidden;
       const locked = selfLocked || parent.locked;
       const record = {id:d.layerID,name:d.name,path:path.join(' / '),parents:parent.parents,depth:stack.length-1,
-        group:folder,selfLocked,fullyLocked:locks.protectAll === true,inherited:parent.locked,locked,visible,ownVisible:d.visible===true,
+        artboard:!!(d.artboardEnabled||d.artboard),group:folder,selfLocked,fullyLocked:locks.protectAll === true,inherited:parent.locked,locked,visible,ownVisible:d.visible===true,
         kind:d.layerKind, hasEffects:!!d.layerEffects, hasMask:!!(d.hasUserMask||d.hasVectorMask||d.hasFilterMask),
         opacity:d.opacity,fillOpacity:d.fillOpacity,blend:d.mode && d.mode._value,
         clipped,background:!!d.background,bounds:bounds(d.boundsNoEffects || d.bounds),effectBounds:bounds(d.bounds),
@@ -103,7 +103,7 @@ function createActionHost(ps, helpers, apiVersion) {
     async function run(ctx) {
       const doc = await checkDoc(id), before = await snapshot(doc);
       const plan = await build(before,doc);
-      if (!plan.commands.length) return plan.result;
+      if (!plan.apply && !plan.commands.length) return plan.result;
       let ticket, prior, attempted = false;
       if (ctx) ticket = await ctx.hostControl.suspendHistory({documentID:id,name});
       if (!ctx) {
@@ -113,7 +113,8 @@ function createActionHost(ps, helpers, apiVersion) {
       }
       try {
         await checkDoc(id); attempted = true;
-        await play(plan.commands, !ctx ? {historyStateInfo:{name,target:docRef(id)}} : {});
+        if(plan.apply)await plan.apply();
+        else await play(plan.commands, !ctx ? {historyStateInfo:{name,target:docRef(id)}} : {});
         const result = plan.verify ? await plan.verify(await snapshot(await checkDoc(id))) : plan.result;
         if (ticket !== undefined) await ctx.hostControl.resumeHistory(ticket,true);
         return result;
@@ -121,7 +122,7 @@ function createActionHost(ps, helpers, apiVersion) {
         if (ticket !== undefined) await ctx.hostControl.resumeHistory(ticket,false);
         else if (prior && attempted && ((await current()) || {}).id === id) {
           const [state] = await play([{_obj:'get',_target:[{_ref:'historyState',_property:'currentHistoryState'},docRef(id)]}]);
-          if (state.name === name && (state.ID || state.historyStateID) !== prior)
+          if ((state.name === name || plan.apply) && (state.ID || state.historyStateID) !== prior)
             await play([{_obj:'select',_target:[{_ref:'historyState',_id:prior},docRef(id)]}]);
         }
         throw error;
@@ -265,24 +266,88 @@ function createActionHost(ps, helpers, apiVersion) {
       const name=title.trim();
       if (!name || /[\u0000-\u001f\u007f]/.test(name)) throw new Error('请输入有效组名。');
       await validateScope(doc,before,requested,context.frame,context.manualPending);
-      const plan=rules.groupPlan(before,new Set(requested));
-      if (plan.parent!==context.parent) throw new Error('图层所在的文件夹已变化，请重新读取。');
-      if (plan.reason || !rules.sameItems(plan.ids,requested)) throw new Error(plan.reason || '图层或顺序已变化，请刷新。');
-      const commands=select(plan.ids,id);
-      commands.push({_obj:'make',_target:[{_ref:'layerSection'}],from:Object.assign({_ref:'layer'},ordinal),
-        using:{_obj:'layerSection',name}});
-      if (locked) commands.push(lockCommand([Object.assign({_ref:'layer'},ordinal),docRef(id)],true));
-      const original=await helpers.signature(doc);
-      return {commands,verify:async after=>{
+      const plan=rules.groupPlan(before,new Set(requested),context.includeRelated);
+      const shape=p=>JSON.stringify([p.ids,p.paths,p.parent,p.anchor,p.affected,p.missing]);
+      if(plan.reason)throw new Error(plan.reason);
+      if(shape(plan)!==context.shape)throw new Error('图层位置或剪切关系已变化，请取消后重新读取。');
+      const activeTarget=[Object.assign({_ref:'layer'},ordinal),docRef(id)];
+      const finish=target=>[{_obj:'set',_target:target,to:{_obj:'layer',name,mode:{_enum:'blendMode',_value:'passThrough'}}}]
+        .concat(locked?[lockCommand(target,true)]:[]);
+      const commands=select(plan.ids,id).concat([
+        {_obj:'make',_target:[{_ref:'layerSection'}],from:Object.assign({_ref:'layer'},ordinal),using:{_obj:'layerSection',name}}
+      ],finish(activeTarget));
+      let newId;
+      const dom=app.activeDocument;
+      const apply=plan.relocate||plan.partial||modern&&typeof dom.createLayerGroup==='function'?async()=>{
+        await checkDoc(id);
+        if(plan.relocate||plan.partial){
+          const layers=new Map();
+          function collect(items){
+            for(const layer of Array.from(items||[])){
+              const key=layer.id||layer._id;
+              if(layers.has(key))continue;
+              layers.set(key,layer);
+              if(before.rows.some(r=>r.id===key&&r.group))collect(layer.layers||layer.children);
+            }
+          }
+          collect(dom.layers);
+          if(plan.relocate && [plan.anchor,...plan.ids].some(k=>!layers.has(k)))throw new Error('无法读取目标文件夹，请重新读取。');
+          for(const edge of plan.affected)await play([{_obj:'ungroupEvent',_target:[layerRef(edge.id),docRef(id)]}]);
+          if(plan.relocate){
+            let anchor=layers.get(plan.anchor);
+            for(const key of plan.ids.slice().reverse()){
+              const layer=layers.get(key);
+              if(layer!==anchor){
+                if(typeof layer.move==='function')await layer.move(anchor,ps.constants.ElementPlacement.PLACEBEFORE);
+                else await layer.moveAbove(anchor);
+              }
+              anchor=layer;
+            }
+          }
+        }
+        await selectAllIds(id,plan.ids);
+        if(modern && typeof dom.createLayerGroup==='function'){
+          const layers=Array.from(dom.activeLayers),selected=new Set(layers.map(layer=>layer.id));
+          if(selected.size!==plan.ids.length || plan.ids.some(k=>!selected.has(k)))throw new Error('Photoshop 未选中全部目标图层，请重新读取。');
+          const folder=await dom.createLayerGroup({name,fromLayers:layers});
+          if(!folder || !Number.isInteger(folder.id))throw new Error('Photoshop 未返回新组编号。');
+          newId=folder.id;
+        }else{
+          await play([{_obj:'make',_target:[{_ref:'layerSection'}],from:Object.assign({_ref:'layer'},ordinal),using:{_obj:'layerSection',name}}]);
+          const [res]=await play([{_obj:'get',_target:[{_property:'layerID'},...activeTarget]}]);newId=res.layerID;
+          if(!Number.isInteger(newId))throw new Error('无法获取新建组编号。');
+        }
+        if(plan.relocate||plan.partial){
+          const moved=new Set(plan.ids);
+          const after=await snapshot(await checkDoc(id));
+          for(const edge of plan.affected.slice().reverse()){
+            const row=after.rows.find(r=>r.id===edge.id),on=moved.has(edge.id)===moved.has(edge.base);
+            if(row.clipped!==on)await play([{_obj:on?'groupEvent':'ungroupEvent',_target:[layerRef(edge.id),docRef(id)]}]);
+          }
+        }
+        await play(finish([layerRef(newId),docRef(id)]));
+      }:null;
+      const original=plan.relocate||plan.partial?null:await helpers.signature(doc);
+      return {commands,apply,verify:async after=>{
         const children=after.containers.find(c=>rules.sameItems(c.layers.map(r=>r.id),plan.ids));
         const folder=children && after.rows.find(r=>r.id===children.parent && r.group);
-        if(!folder || folder.name!==name || rules.parentOf(folder)!==plan.parent || folder.fullyLocked!==locked ||
+        if(!folder || (newId!==undefined && folder.id!==newId) || folder.name!==name || rules.parentOf(folder)!==plan.parent || folder.fullyLocked!==locked ||
           (folder.blend && folder.blend!=='passThrough')) throw new Error('分组结果未通过校验，已撤回。');
-        const remaining=after.rows.filter(r=>r.id!==folder.id);
-        if(!rules.sameItems(before.rows.map(r=>r.id),remaining.map(r=>r.id)) ||
-          before.rows.some((r,i)=>r.clipped!==remaining[i].clipped ||
-            !rules.sameItems(r.parents,remaining[i].parents.filter(k=>k!==folder.id))))
-          throw new Error('堆叠顺序或剪切关系发生变化，已撤回。');
+        const moved=new Set(plan.ids),relations=new Map(plan.affected.map(edge=>[edge.id,edge.base]));
+        const outside=r=>r.id!==folder.id&&!moved.has(r.id)&&!r.parents.some(k=>moved.has(k));
+        if(after.rows.length!==before.rows.length+1 ||
+           !rules.sameItems(before.rows.filter(outside).map(r=>r.id),after.rows.filter(outside).map(r=>r.id)))
+          throw new Error('未移动图层的顺序发生变化，已撤回。');
+        const byId=new Map(after.rows.map(r=>[r.id,r]));
+        for(const r of before.rows){
+          const owner=r.parents.find(k=>moved.has(k));
+          const parents=moved.has(r.id)?folder.parents.concat(folder.id):owner!==undefined?
+            folder.parents.concat(folder.id,r.parents.slice(r.parents.indexOf(owner))):r.parents;
+          const next=byId.get(r.id);
+          const clipped=relations.has(r.id)?moved.has(r.id)===moved.has(relations.get(r.id)):r.clipped;
+          if(!next||next.clipped!==clipped||!rules.sameItems(next.parents,parents))
+            throw new Error('图层位置或剪切关系与确认内容不符，已撤回。');
+        }
         if(original) {
           const next=await helpers.signature(doc);
           if(!next || !rules.sameItems(original.dimensions,next.dimensions) || !rules.sameItems(original.data,next.data))
