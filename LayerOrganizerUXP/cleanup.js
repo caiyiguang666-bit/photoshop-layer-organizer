@@ -55,7 +55,7 @@ function verifyMove(before,after,id){
   return pair.inner.id;
 }
 function range(rows,closed,anchor,end){
-  const visible=rows.filter(r=>!r.disabled&&!r.contextOnly&&!r.parents.some(k=>closed.has(k)));
+  const visible=rows.filter(r=>!r.group&&!r.disabled&&!r.contextOnly&&!r.parents.some(k=>closed.has(k)));
   const a=visible.findIndex(r=>r.id===anchor),b=visible.findIndex(r=>r.id===end);
   return a<0||b<0?[]:visible.slice(Math.min(a,b),Math.max(a,b)+1);
 }

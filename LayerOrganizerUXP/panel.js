@@ -11,25 +11,12 @@ module.exports=function mount(host){
   let candidates=[],blankIds=new Set(),blankKey='',dismissed=false,created=null,editing=null,batch=null,popup=null,dialog=null,scroll=0;
   let picture=null,zoom=1,panX=0,panY=0,drag=null,previewTicket=0,readTicket=0,lastWidth=0;
 
-  let tab='organize',anchor=null,pointerKeys=null,firstClick=null;
-  let heldShift=false,heldAdd=false;
-  function clearModifiers(){pointerKeys=null;firstClick=null;heldShift=false;heldAdd=false;}
-  function readKeys(e){
-    const modifier=name=>typeof e.getModifierState==='function'&&e.getModifierState(name);
-    return {shift:!!(e.shiftKey||modifier('Shift')||heldShift),
-      add:!!(e.ctrlKey||e.metaKey||modifier('Control')||modifier('Meta')||heldAdd)};
-  }
-  function trackKey(e){
-    heldShift=!!e.shiftKey;heldAdd=!!(e.ctrlKey||e.metaKey);
-    if(e.key==='Shift')heldShift=e.type==='keydown';
-    if(e.key==='Control'||e.key==='Meta')heldAdd=e.type==='keydown';
-  }
+  let tab='organize',anchor=null,heldShift=false;
+  const shiftPressed=e=>heldShift||!!e.shiftKey||(typeof e.getModifierState==='function'&&e.getModifierState('Shift'));
+  function clearModifiers(){heldShift=false;}
+  function trackKey(e){heldShift=e.key==='Shift'?e.type==='keydown':!!e.shiftKey;}
   document.addEventListener('keydown',trackKey);document.addEventListener('keyup',trackKey);
   window.addEventListener('blur',clearModifiers);
-  document.addEventListener('pointercancel',()=>{pointerKeys=null;});
-  function pressRow(r,e){
-    const k=readKeys(e);pointerKeys={id:r.id,shift:k.shift,add:k.add};
-  }
   const sessionKey=Date.now().toString(36)+Math.random().toString(36).slice(2),docKeys=new Map();
   function keyFor(d){
     const prior=docKeys.get(d.id),key=d.filePath?'path:'+String(d.filePath).replace(/\\/g,'/').toLowerCase():prior||'session:'+sessionKey+':'+d.id;
@@ -46,8 +33,19 @@ module.exports=function mount(host){
   let nodes=new Map(),focusedNode=null;
   let checkRevision=0,marked=null,scanError=null;
   let previewSource=null,images=new Map(),lastImageKey=null;
+  const groupScopes=new Map(),dirtyGroups=new Set();
+  function paintGroup(id){
+    const n=nodes.get(id),group=groupScopes.get(id);
+    if(!n||!n.box||!group)return;
+    const all=group.count===group.members.length,mixed=group.count>0&&!all;
+    n.box.checked=all;n.box.indeterminate=mixed;n.box.setAttribute('aria-checked',mixed?'mixed':String(all));
+    const tally=group.count+' / '+group.members.length;
+    if(n.tally)n.tally.textContent=tally;
+    const label=n.r.name+' · 已勾选 '+tally;
+    n.box.setAttribute('aria-label',label);n.box.setAttribute('title',label);
+  }
   function chooseRow(r,on){
-    if(checked.has(r.id)===on)return;
+    if(r.group||r.disabled||checked.has(r.id)===on)return false;
     const change=on?1:-1;
     if(on)checked.add(r.id);else checked.delete(r.id);
     const n=nodes.get(r.id);
@@ -55,11 +53,21 @@ module.exports=function mount(host){
     if(canRename(r))renameCount+=change;
 
     if(r.pending)pendingCount+=change;
+    else for(const id of r.parents){const group=groupScopes.get(id);if(group){group.count+=change;dirtyGroups.add(id);}}
+    return true;
   }
   function indexRows(){
     normalTotal=0;skipTotal=0;renameCount=0;pendingCount=0;
+    groupScopes.clear();dirtyGroups.clear();
     for(const r of rows){
-      if(!r.disabled&&!r.pending)normalTotal++;
+      if(r.group)continue;
+      if(!r.disabled&&!r.pending){
+        normalTotal++;
+        for(const id of r.parents){
+          if(!groupScopes.has(id))groupScopes.set(id,{members:[],count:0});
+          const group=groupScopes.get(id);group.members.push(r);if(checked.has(r.id))group.count++;
+        }
+      }
       if(!r.contextOnly&&r.disabled)skipTotal++;
       if(checked.has(r.id)){if(canRename(r))renameCount++;if(r.pending)pendingCount++;}
     }
@@ -67,10 +75,15 @@ module.exports=function mount(host){
   function reset(){
     clearModifiers();anchor=null;marked=null;scanError=null;rows=[];checked.clear();closed.clear();hasRead=false;focus=null;nativeActive=null;focusEpoch++;created=null;editing=null;batch=null;popup=null;dialog=null;
     candidates=[];blankIds.clear();blankKey='';dismissed=false;picture=null;previewTicket++;
-    normalTotal=skipTotal=renameCount=pendingCount=0;nodes.clear();images.clear();previewSource=null;lastImageKey=null;clearTimeout(previewTimer);
+    groupScopes.clear();dirtyGroups.clear();normalTotal=skipTotal=renameCount=pendingCount=0;nodes.clear();images.clear();previewSource=null;lastImageKey=null;clearTimeout(previewTimer);
     el('scroll').scrollTop=0;show(el('veil'),false);show(el('inline-options'),false);fit();
   }
-  function fit(){zoom=1;panX=panY=0;draw();}
+  function fit(){endPan();zoom=1;panX=panY=0;draw();}
+  function limitPan(offset,image,viewport){
+    // Keep a small part of the resource on screen, even when it fits within one axis.
+    const edge=(viewport+image)/2-Math.min(18,image/2,viewport/2);
+    return Math.max(-edge,Math.min(edge,offset));
+  }
   function draw(){
     const stage=el('stage'),img=el('resource');
     el('fit').disabled=!picture;show(el('focus-outline'),false);show(el('focus-label'),false);
@@ -79,10 +92,10 @@ module.exports=function mount(host){
     const w=stage.clientWidth,h=stage.clientHeight;
     const scale=Math.min(1,(w-12)/picture.width,(h-12)/picture.height)*zoom;
     const iw=picture.width*scale,ih=picture.height*scale;
-    panX=Math.max(-Math.max(0,(iw-w)/2),Math.min(Math.max(0,(iw-w)/2),panX));
-    panY=Math.max(-Math.max(0,(ih-h)/2),Math.min(Math.max(0,(ih-h)/2),panY));
+    panX=limitPan(panX,iw,w);
+    panY=limitPan(panY,ih,h);
     img.style.width=iw+'px';img.style.height=ih+'px';img.style.left=((w-iw)/2+panX)+'px';img.style.top=((h-ih)/2+panY)+'px';
-    stage.style.cursor=zoom>1?'grab':'default';
+    stage.style.cursor=drag?'grabbing':'grab';
     const bounds=picture.locations&&picture.locations.get(marked),row=nodes.get(marked);
     if(!bounds||!row||!checked.has(marked))return;
     const left=(w-iw)/2+panX+bounds.left*scale,top=(h-ih)/2+panY+bounds.top*scale;
@@ -116,7 +129,7 @@ module.exports=function mount(host){
     describe(null);empty.setAttribute('title','');show(el('retry'),!!scanError);
     if(scanError||!source||!hasRead||!source.frame||!count){
       picture=null;lastImageKey=null;fit();
-      empty.textContent=scanError?'选区读取失败':!source?'请先打开文档':!hasRead||!source.frame?'请先在画布上框选':!rows.some(r=>!r.disabled)?'框内没有可选图层':'请勾选要预览的图层';
+      empty.textContent=scanError?'选区读取失败':!source?'请先打开文档':!hasRead||!source.frame?'请先在画布上框选':!rows.some(r=>!r.group&&!r.disabled)?'框内没有可选图层':'请勾选要预览的图层';
       if(scanError){empty.setAttribute('title',scanError);state.textContent=scanError;}
       return;
     }
@@ -164,7 +177,7 @@ module.exports=function mount(host){
     const delta=zoomInput.scrollTop-scrollOrigin;
     if(!delta)return;
     centerScroll();
-    if(Date.now()-lastWheel>100)zoomBy(delta,pointer);
+    if(!drag&&Date.now()-lastWheel>100)zoomBy(delta,pointer);
   }
   function stopMonitoring(){
     if(scrollMonitor!==null)clearInterval(scrollMonitor);
@@ -210,9 +223,45 @@ module.exports=function mount(host){
     el('panel').addEventListener(name,routeWheel,{passive:false});
   }
   el('fit').addEventListener('click',fit);
-  el('stage').addEventListener('pointerdown',e=>{if(picture&&zoom>1){drag={x:e.clientX,y:e.clientY,px:panX,py:panY};if(el('stage').setPointerCapture)el('stage').setPointerCapture(e.pointerId);}});
-  document.addEventListener('pointermove',e=>{if(drag){panX=drag.px+e.clientX-drag.x;panY=drag.py+e.clientY-drag.y;draw();}});
-  for(const event of ['pointerup','pointercancel'])document.addEventListener(event,()=>{drag=null;});
+  function beginPan(e){
+    if(!picture||drag||dialog||batch||tab!=='organize'||(e.button!=null&&e.button!==0))return;
+    const coords=['client','page','screen'].find(key=>Number.isFinite(e[key+'X'])&&Number.isFinite(e[key+'Y']));
+    if(!coords)return;
+    e.preventDefault();e.stopPropagation();
+    const surface=e.currentTarget;
+    drag={coords,x:e[coords+'X'],y:e[coords+'Y'],px:panX,py:panY,id:e.pointerId,surface};
+    if(e.pointerId!=null&&surface.setPointerCapture){
+      try{surface.setPointerCapture(e.pointerId);}catch(_){/* Document listeners continue the gesture. */}
+    }
+    stage.style.cursor='grabbing';
+  }
+  function movePan(e){
+    if(!drag||(e.pointerId!=null&&drag.id!=null&&e.pointerId!==drag.id))return;
+    const x=e[drag.coords+'X'],y=e[drag.coords+'Y'];
+    if(!Number.isFinite(x)||!Number.isFinite(y))return;
+    e.preventDefault();e.stopPropagation();
+    const px=drag.px+x-drag.x,py=drag.py+y-drag.y;
+    if(px!==panX||py!==panY){panX=px;panY=py;draw();}
+  }
+  function endPan(e){
+    if(!drag||(e&&e.pointerId!=null&&drag.id!=null&&e.pointerId!==drag.id))return;
+    const {surface,id}=drag;drag=null;
+    if(id!=null&&surface.releasePointerCapture){
+      try{surface.releasePointerCapture(id);}catch(_){/* Capture may already be released. */}
+    }
+    stage.style.cursor=picture?'grab':'default';
+  }
+  // Receive gestures directly on the wheel surface. Native scroll views may consume
+  // pointer transitions before they bubble to the stage or the document.
+  for(const surface of [el('zoom-track'),zoomInput,stage]){
+    for(const type of ['pointerdown','mousedown'])surface.addEventListener(type,beginPan);
+    for(const type of ['pointermove','mousemove'])surface.addEventListener(type,movePan);
+    for(const type of ['pointerup','mouseup','pointercancel','lostpointercapture'])surface.addEventListener(type,endPan);
+    surface.addEventListener('dragstart',e=>e.preventDefault());
+  }
+  for(const type of ['pointermove','mousemove'])document.addEventListener(type,movePan);
+  for(const type of ['pointerup','mouseup','pointercancel'])document.addEventListener(type,endPan);
+  window.addEventListener('blur',()=>{endPan();stopMonitoring();});
 
   function clearFrame(current,message){
     reset();
@@ -258,7 +307,7 @@ module.exports=function mount(host){
     if(!same)reset();
     const keep=same&&rules.sameFrame(prior.frame,fresh.frame);
     const next=rules.readRows(fresh);
-    checked=new Set(next.filter(r=>!r.disabled&&(keep&&oldRows.has(r.id)?checked.has(r.id)&&(!r.pending||oldRows.get(r.id).pending):!r.pending)).map(r=>r.id));
+    checked=new Set(next.filter(r=>!r.group&&!r.disabled&&(keep&&oldRows.has(r.id)?checked.has(r.id)&&(!r.pending||oldRows.get(r.id).pending):!r.pending)).map(r=>r.id));
     if(!keep){clearModifiers();anchor=null;marked=null;closed.clear();if(explicit||!same)created=null;editing=null;popup=null;focus=null;}
     doc=fresh;hasRead=read;rows=next;indexRows();
     candidates=rules.relatedEmpties(doc,rows);
@@ -287,7 +336,7 @@ module.exports=function mount(host){
       footer();counts();if(!dialog&&!batch&&hasRead)preview();
       if(!batch){
         for(const n of nodes.values()){
-          if(n.box&&n.box.disabled!==!!n.r.disabled)n.box.disabled=!!n.r.disabled;
+          if(n.box)n.box.disabled=!n.r.group&&!!n.r.disabled;
           if(n.lock)n.lock.disabled=!!(n.r.inherited||(n.r.selfLocked&&!n.r.fullyLocked));
         }
         if(editing&&el('inline-name')){closeOptions();el('inline-name').focus();}
@@ -309,6 +358,7 @@ module.exports=function mount(host){
   const canRename=r=>!r.contextOnly&&!r.locked&&!r.background;
   const manual=()=>selectedRows().filter(r=>r.pending).map(r=>r.id);
   function counts(){
+    for(const id of dirtyGroups)paintGroup(id);dirtyGroups.clear();
     const total=normalTotal+pendingCount,skip=skipTotal;
     const a=el('all');a.checked=!!total&&checked.size===total;a.indeterminate=checked.size>0&&checked.size<total;
     a.disabled=busy||!total;el('all-label').disabled=a.disabled;
@@ -320,47 +370,57 @@ module.exports=function mount(host){
     show(el('blanks'),!!candidates.length&&!dismissed,'flex');el('blank-count').textContent='ⓘ　发现 '+candidates.length+' 个空白层';
     counts();renderRows();footer();draw();
   }
-  function replaceChecks(ids,append=false){
-    const next=new Set(ids);
-    let changed=false;
-    if(!append)for(const id of checked){
-      if(!next.has(id)){chooseRow(nodes.get(id).r,false);changed=true;}
-    }
-    for(const id of next){
-      const n=nodes.get(id);
-      if(n&&!n.r.disabled&&!checked.has(id)){chooseRow(n.r,true);changed=true;}
-    }
-    return changed;
-  }
   function selectionChanged(){
     created=null;counts();footer();previewChecks();
   }
-  function clickRow(r,e,box){
-    const down=pointerKeys;pointerKeys=null;
-    if(busy||dialog||r.disabled){if(box)box.checked=checked.has(r.id);return;}
-    if(editing)stopEdit();
-    const keys=readKeys(e),shift=keys.shift||(down&&down.id===r.id&&down.shift);
-    const add=keys.add||(down&&down.id===r.id&&down.add);
-    // A name click replaces the selection immediately. A real double click still
-    // edits the name with the previous checkbox draft intact.
-    if(!box&&!shift&&!add){
-      if(!firstClick||firstClick.id!==r.id||Date.now()-firstClick.time>650){
-        firstClick={id:r.id,time:Date.now(),ids:Array.from(checked),anchor};
+  function resourceCheck(r,on,shift){
+    let span=[];
+    if(shift&&anchor)span=require('./cleanup.js').range(rows,closed,anchor.id,r.id);
+    if(span.length)on=anchor.on;
+    else{anchor={id:r.id,on};span=[r];}
+    let changed=false;
+    for(const item of span)if(chooseRow(item,on))changed=true;
+    const control=nodes.get(r.id);if(control&&control.box)control.box.checked=checked.has(r.id);
+    if(changed)selectionChanged();
+  }
+  function groupCheck(r){
+    const group=groupScopes.get(r.id);
+    if(!group)return;
+    const on=group.count!==group.members.length;
+    for(const item of group.members)chooseRow(item,on);
+    anchor=null;selectionChanged();
+  }
+  function attachCheck(controls,slot){
+    const {r}=controls,box=make('input');box.setAttribute('type','checkbox');
+    box.className=r.group?'group-check':'resource-check';
+    box.setAttribute('aria-label','勾选 '+r.name);box.disabled=busy||(!r.group&&r.disabled);
+    box.checked=checked.has(r.id);controls.box=box;slot.appendChild(box);
+    if(r.group)paintGroup(r.id);
+    // UXP hosts can deliver change alone, click alone, or both in either order.
+    // Both routes use the same pre-gesture state and apply the command once.
+    let gesture=null;
+    const begin=e=>{gesture={done:false,shift:shiftPressed(e),on:!checked.has(r.id)};};
+    function apply(e){
+      const g=gesture||{done:false,shift:false,on:r.group?false:box.checked};
+      gesture=g;
+      if(g.done){if(r.group)paintGroup(r.id);else box.checked=checked.has(r.id);return;}
+      g.done=true;
+      if(!busy&&!dialog&&nodes.get(r.id)===controls){
+        if(r.group)groupCheck(r);
+        else if(!r.disabled)resourceCheck(r,g.on,shiftPressed(e)||g.shift);
       }
-    }else firstClick=null;
-    let changed;
-    if(shift){
-      const list=require('./cleanup.js').range(rows,closed,anchor,r.id);
-      if(!list.length)anchor=r.id;
-      changed=replaceChecks(list.length?list.map(item=>item.id):[r.id],!!(add||box));
-    }else if(box||add){
-      anchor=r.id;const next=box?box.checked:!checked.has(r.id);
-      changed=checked.has(r.id)!==next;chooseRow(r,next);
-    }else{
-      anchor=r.id;changed=replaceChecks([r.id]);
+      if(r.group)paintGroup(r.id);else box.checked=checked.has(r.id);
+      setTimeout(()=>{if(gesture===g)gesture=null;},0);
     }
-    if(box)box.checked=checked.has(r.id);
-    setFocus(r.id,true);if(changed)selectionChanged();
+    box.addEventListener('pointerdown',begin);
+    box.addEventListener('keydown',e=>{if(e.key===' '||e.code==='Space')begin(e);});
+    box.addEventListener('click',e=>{e.stopPropagation();apply(e);});
+    box.addEventListener('change',apply);
+  }
+  function focusName(r){
+    if(busy||dialog)return;
+    if(editing)stopEdit();
+    setFocus(r.id,true);
   }
   function renderRows(){
     const list=el('rows');list.innerHTML='';nodes.clear();focusedNode=null;
@@ -377,31 +437,18 @@ module.exports=function mount(host){
         const children=make('div','folder-children');containers.set(r.id,children);
         const toggle=button('folder-toggle','','展开或折叠 '+r.name,()=>{
           if(closed.has(r.id))closed.delete(r.id);else{
-            closed.add(r.id);const start=nodes.get(anchor);if(start&&start.r.parents.includes(r.id))anchor=null;
+            closed.add(r.id);const start=anchor&&nodes.get(anchor.id);if(start&&start.r.parents.includes(r.id))anchor=null;
           }
           paintFolder();
         });
         function paintFolder(){const open=!closed.has(r.id);show(children,open);toggle.textContent=open?'▾':'▸';toggle.setAttribute('aria-expanded',String(open));}
         paintFolder();row.appendChild(toggle);
       }
-      if(!r.contextOnly){
-        const box=make('input');box.setAttribute('type','checkbox');box.setAttribute('aria-label','勾选 '+r.name);box.checked=checked.has(r.id);box.disabled=r.disabled||busy;
-        controls.box=box;
-        box.addEventListener('pointerdown',e=>pressRow(r,e));
-        let nativeRevision=0;
-        box.addEventListener('click',e=>{
-          e.stopPropagation();const revision=nativeRevision,keys=readKeys(e);
-          // Some hosts send only click. Wait for the native state to settle.
-          setTimeout(()=>{if(revision===nativeRevision&&nodes.get(r.id)===controls&&box.checked!==checked.has(r.id))
-            clickRow(r,{shiftKey:keys.shift,ctrlKey:keys.add},box);},0);
-        });
-        box.addEventListener('change',e=>{nativeRevision++;clickRow(r,e,box);});
-        slot.appendChild(box);
-      }
+      if(r.group?groupScopes.has(r.id):!r.contextOnly)attachCheck(controls,slot);
       if(r.group){
         const value=localLabels[r.id]||'none',preset=colors.find(v=>v[0]===value);
-        const swatch=button('swatch','','修改「'+r.name+'」的色标（'+(preset?preset[1]:value)+'）',()=>openDialog('color',r));
-        const chip=make('span');chip.style.backgroundColor=preset?preset[2]:value;swatch.appendChild(chip);row.appendChild(swatch);
+        row.appendChild(colorControl('swatch','修改「'+r.name+'」的色标（'+(preset?preset[1]:value)+'）',
+          preset?preset[2]:value,()=>openDialog('color',r)));
       }
       if(r.group||r.clipped)row.appendChild(make('span','kind',r.group?'▱':'↳'));
       if(editing&&editing.id===r.id){
@@ -409,21 +456,15 @@ module.exports=function mount(host){
         inp.addEventListener('input',()=>{editing.value=inp.value;openOptions(inp,'inline');});
         inp.addEventListener('keydown',e=>editKey(e,inp,'inline'));
       }else{
-        const name=button('layer-name',r.name,r.path,e=>{e.stopPropagation();clickRow(r,e,null);});
-        name.addEventListener('pointerdown',e=>pressRow(r,e));
-        name.addEventListener('dblclick',e=>{
-          e.stopPropagation();if(!canRename(r)||busy||dialog||batch)return;
-          if(firstClick&&firstClick.id===r.id){
-            const prior=firstClick;firstClick=null;anchor=prior.anchor;
-            if(replaceChecks(prior.ids))selectionChanged();
-          }
-          startEdit(r);
-        });row.appendChild(name);
-        const isRowSpace=target=>target===row||target===indent||target===slot||target.tagName==='SPAN'&&target.parentNode===row;
-        row.addEventListener('pointerdown',e=>{if(isRowSpace(e.target))pressRow(r,e);});
-        row.addEventListener('click',e=>{if(isRowSpace(e.target))clickRow(r,e,null);});
+        const name=button('layer-name',r.name,r.path,e=>{e.stopPropagation();focusName(r);});
+        name.addEventListener('dblclick',e=>{e.stopPropagation();startEdit(r);});
+        row.appendChild(name);
+        row.addEventListener('click',e=>{
+          if(e.target===row||e.target===indent||e.target===slot||e.target.tagName==='SPAN'&&e.target.parentNode===row)focusName(r);
+        });
       }
       if(r.group){
+        if(controls.box){controls.tally=make('span','scope-count');row.appendChild(controls.tally);paintGroup(r.id);}
         const lock=button('lock','',(r.locked?'解锁 ':'锁定 ')+r.name,()=>work(async()=>{await host.setLock(doc.id,r.id,!r.fullyLocked);await refresh();status(r.fullyLocked?'已解锁，可重新勾选。':'已锁定，组内图层已跳过。');}));
         controls.lock=lock;lock.setAttribute('aria-pressed',String(!!r.locked));lock.appendChild(make('span','shackle'));lock.appendChild(make('span','body-lock'));lock.disabled=busy||r.inherited||(r.selfLocked&&!r.fullyLocked);row.appendChild(lock);
       }
@@ -443,11 +484,11 @@ module.exports=function mount(host){
   }
   function toggleAll(){
     if(busy)return;
-    anchor=null;firstClick=null;
+    anchor=null;
     const on=checked.size-pendingCount<normalTotal;
     for(const r of rows){
-      if(r.disabled||(on&&r.pending))continue;
-      chooseRow(r,on);const n=nodes.get(r.id);if(n&&n.box)n.box.checked=checked.has(r.id);
+      if(r.group||r.disabled||(on&&r.pending))continue;
+      chooseRow(r,on);
     }
     created=null;counts();footer();previewChecks();
   }
@@ -584,6 +625,23 @@ module.exports=function mount(host){
     ['grain','绿色','#71b478'],['blue','蓝色','#58a0e0'],['violet','紫色','#a38bd8'],['gray','灰色','#939699'],
     ['magenta','洋红','#d769ab'],['seafoam','海绿','#67bfac'],['indigo','靛蓝','#7974be'],['fuchsia','紫红','#c975d5']
   ];
+  function colorControl(cls,title,hex,onClick){
+    // UXP's native button can discard decorative children. Paint the hit target itself.
+    const chip=make('div',cls);
+    chip.setAttribute('role','button');chip.setAttribute('tabindex','0');
+    chip.setAttribute('title',title);chip.setAttribute('aria-label',title);
+    chip.style.backgroundColor=hex;
+    if(hex==='transparent')chip.classList.add('no-color');
+    chip.addEventListener('click',e=>{e.stopPropagation();onClick();});
+    chip.addEventListener('keydown',e=>{
+      if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();if(!e.repeat)onClick();}
+    });
+    return chip;
+  }
+  function markColor(chip,selected){
+    chip.setAttribute('aria-pressed',String(selected));
+    chip.textContent=selected?'✓':chip.classList.contains('no-color')?'∅':'';
+  }
   let dialogColor='none',groupMode='loose',colorFolder=null;
   function palette(body,initial){
     dialogColor=initial;
@@ -591,10 +649,14 @@ module.exports=function mount(host){
     const custom=make('input');custom.id='custom-color';custom.setAttribute('type','text');custom.setAttribute('placeholder','自定义色 #RRGGBB');
     custom.setAttribute('aria-label','自定义色');custom.value=initial.startsWith('#')?initial:'';
     const buttons=new Map();
-    function paint(){for(const [key,b] of buttons)b.setAttribute('aria-pressed',String(key===dialogColor));}
+    function paint(){
+      for(const [key,b] of buttons)markColor(b,key===dialogColor);
+      const preset=colors.find(c=>c[0]===dialogColor);
+      label.textContent='插件色标 · '+(preset?preset[1]:dialogColor);
+    }
     for(const [value,name,hex] of colors){
-      const b=button('','',value==='none'?'清除色标':name,()=>{dialogColor=value;custom.value='';paint();});
-      const fill=make('span');fill.style.backgroundColor=hex;b.appendChild(fill);bar.appendChild(b);buttons.set(value,b);
+      const b=colorControl('color-chip',value==='none'?'清除色标':name,hex,()=>{dialogColor=value;custom.value='';paint();});
+      bar.appendChild(b);buttons.set(value,b);
     }
     paint();body.appendChild(custom);custom.addEventListener('input',()=>{dialogColor=custom.value.trim()||'none';paint();});
     const line=make('label','review-line'),check=make('input');check.id='sync-color';check.setAttribute('type','checkbox');
@@ -602,8 +664,8 @@ module.exports=function mount(host){
     const native=make('div','palette');native.id='native-color';body.appendChild(native);show(native,false);
     const choices=new Map();
     for(const [value,name,hex] of colors.slice(0,doc.hostMajor>=25?colors.length:8)){
-      const b=button('','','PS '+name,()=>{native.setAttribute('data-value',value);for(const [k,v] of choices)v.setAttribute('aria-pressed',String(k===value));});
-      const dot=make('span');dot.style.backgroundColor=hex;b.appendChild(dot);native.appendChild(b);choices.set(value,b);
+      const b=colorControl('color-chip','PS '+name,hex,()=>{native.setAttribute('data-value',value);for(const [k,v] of choices)markColor(v,k===value);});
+      markColor(b,false);native.appendChild(b);choices.set(value,b);
     }
     check.addEventListener('change',()=>show(native,check.checked,'flex'));
   }
@@ -752,12 +814,12 @@ module.exports=function mount(host){
     if(tab===next||busy||dialog||cleaner.busy())return;
     clearModifiers();tab=next;const clean=tab==='clean';closeOptions();show(el('workspace'),!clean,'flex');show(el('clean-page'),clean,'flex');
     el('organize-tab').setAttribute('aria-selected',String(!clean));el('clean-tab').setAttribute('aria-selected',String(clean));
-    if(clean){stopMonitoring();previewTicket++;clearTimeout(previewTimer);cleaner.documentChanged(doc);}
+    if(clean){endPan();stopMonitoring();previewTicket++;clearTimeout(previewTimer);cleaner.documentChanged(doc);}
     else{centerScroll();schedule(0);if(doc&&hasRead)preview();}
   }
   el('organize-tab').addEventListener('click',()=>switchTab('organize'));
   el('clean-tab').addEventListener('click',()=>switchTab('clean'));
   host.onMarqueeChange(()=>schedule(180));
   return {show(){if(visible)return;visible=true;layout();schedule(0);if(doc&&hasRead)preview();},
-    hide(){stopMonitoring();clearModifiers();visible=false;clearTimeout(timer);clearTimeout(previewTimer);previewTicket++;}};
+    hide(){endPan();stopMonitoring();clearModifiers();visible=false;clearTimeout(timer);clearTimeout(previewTimer);previewTicket++;}};
 };

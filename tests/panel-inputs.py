@@ -19,15 +19,18 @@ function row(id,group=false,parents=[],locked=false){
   return {id,name:'layer'+id,path:'layer'+id,parents,group,bounds,effectBounds:bounds,visible:true,
     depth:parents.length,kind:group?7:1,selfLocked:locked};
 }
-rows.push(row(1),row(2,true),row(3,false,[2]),row(4,false,[2],true),row(5,false,[2]),row(6));
+rows.push(row(1),row(2,true),row(3,false,[2]),row(4,false,[2],true),row(5,false,[2]),row(81,true,[2]),row(82,false,[2,81]),row(83,false,[2,81]),row(84,false,[2]),row(85,true,[2]),row(6));
 for(let i=7;i<=80;i++)rows.push(row(i));
-const doc={id:1,name:'demo.psd',width:520,height:120,hostMajor:24,rows,frame,activeID:1,marqueeStamp:'same',
-  containers:[{parent:null,layers:rows.filter(r=>!r.parents.length)},{parent:2,layers:rows.filter(r=>r.parents.length)}]};
+for(const r of rows.filter(r=>r.id===81||r.id===85))r.bounds=r.effectBounds=frame;
+rows.push({...row(90,false,[2]),bounds:{...frame,left:330,right:400},effectBounds:{...frame,left:330,right:400}});
+const doc={id:1,name:'demo.psd',width:520,height:120,hostMajor:24,filePath:'C:/fixture/demo.psd',rows,frame,activeID:1,marqueeStamp:'same',
+  containers:[null,2,81,85].map(parent=>({parent,layers:rows.filter(r=>(r.parents[r.parents.length-1]||null)===parent)}))};
 window.previews=0;
 const host={current:async()=>doc,marqueeStamp:async()=>'same',readFrame:async()=>doc,activeLayerID:async()=>1,onMarqueeChange(){},
   focusResource:async(source,items)=>{window.previews++;window.previewIDs=items.map(r=>r.id);
     return {width:100,height:60,locations:new Map(items.map(r=>[r.id,{left:0,top:0,right:40,bottom:30}])),
       src:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jfXcAAAAASUVORK5CYII='};},
+  group:async(id,ids,name)=>{window.groupIDs=ids;return {id:1000,name};},
   pick:async(id,ids)=>{window.submitted=ids;return ids.length;}
 };
 """
@@ -41,34 +44,68 @@ with sync_playwright() as pw:
         page.add_init_script('window.sources='+json.dumps({'./'+p.name:p.read_text() for p in root.glob('*.js')})+';'+fixture)
         page.goto((root/'index.html').as_uri())
         page.wait_for_function('window.previews>0')
+        def check(n,*keys): page.locator(f'#row-{n} input').click(modifiers=list(keys))
         def click(n,*keys): page.locator(f'#row-{n} .layer-name').click(modifiers=list(keys))
-        def ids(): return page.locator('#rows input:checked').evaluate_all("xs=>xs.map(x=>Number(x.closest('.layer-row').id.slice(4)))")
+        def ids(): return page.locator('#rows .resource-check:checked').evaluate_all("xs=>xs.map(x=>Number(x.closest('.layer-row').id.slice(4)))")
         def expect(target):
             assert ids()==target,(ids(),target)
             assert page.locator('#rows .is-checked').count()==len(target)
-        click(1);expect([1])
-        click(6,'Shift');expect([1,3,5,6])
-        click(3,'Shift');expect([1,3])
-        click(7,'Control');expect([1,3,7])
-        click(3,'Control');expect([1,7])
-        click(6,'Control','Shift');expect([1,3,5,6,7])
+        # A five-resource group includes a collapsed subfolder, a locked layer,
+        # an empty folder and an off-frame sibling. Only the five confirmed hits count.
+        page.locator('#all-label').click();expect([])
+        check(70);check(3);click(1,'Shift');check(84,'Shift')
+        group_ids=[3,5,82,83,84]
+        expect(group_ids+[70])
+        group=page.locator('#row-2 .group-check')
+        assert group.is_checked() and page.locator('#row-2 .scope-count').inner_text()=='5 / 5'
+        assert page.locator('#row-85 .group-check').count()==0 and page.locator('#row-90').count()==0
+        check(5,'Control');assert group.evaluate('e=>e.indeterminate') and page.locator('#row-2 .scope-count').inner_text()=='4 / 5'
+        check(2);expect(group_ids+[70])
+        check(3);click(5);check(84,'Shift');expect([70])
+        page.locator('#row-81 .folder-toggle').click()
+        check(3);check(84,'Shift');expect([3,5,84,70])
+        check(2);expect(group_ids+[70])
+        page.locator('#row-2 .folder-toggle').click();check(2);expect([70]);check(2);expect(group_ids+[70])
         page.locator('#row-2 .folder-toggle').click()
-        click(1);click(6,'Shift');expect([1,6])
+        check(70);expect(group_ids)
+        page.wait_for_function('JSON.stringify(window.previewIDs)==="[3,5,82,83,84]"')
+        reads=page.evaluate('window.previews')
+        click(3);click(5,'Control');expect(group_ids)
+        assert page.locator('#focus-label').inner_text()=='layer5'
+        click(70);expect(group_ids);assert page.locator('#focus-label').is_hidden()
+        click(84);assert page.evaluate('window.previews')==reads
+        page.locator('#select-ps').click();page.wait_for_function('window.submitted')
+        assert page.evaluate('window.submitted')==group_ids
+        page.locator('#rename-many').click();assert page.locator('#drafts input').count()==5
+        page.locator('#cancel-batch').click()
+        page.locator('#row-5 .layer-name').dblclick()
+        page.wait_for_selector('#inline-name');expect(group_ids);page.keyboard.press('Escape')
+        page.locator('#create').click();page.locator('#confirm').click()
+        page.wait_for_function('window.groupIDs');assert page.evaluate('window.groupIDs')==group_ids
+        page.wait_for_selector('#veil',state='hidden')
+        # Cross a long, scrolled list, then invalidate the starting row by collapsing its parent.
+        check(2);expect([]);check(1);check(79,'Shift')
+        assert 77<len(ids()) and 2 not in ids() and 4 not in ids() and 82 not in ids()
+        check(3);page.locator('#row-2 .folder-toggle').click()
+        check(80,'Shift');assert 80 in ids() and 70 in ids()
         page.locator('#row-2 .folder-toggle').click()
-        click(1);click(79,'Shift')
-        assert len(ids())==77 and 4 not in ids() and 2 not in ids()
-        click(70);click(75,'Control');expect([70,75])
-        # Simulate a native button click which omits modifiers after pointerdown.
-        page.locator('#row-76 .layer-name').evaluate("""b=>{b.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,ctrlKey:true}));b.click()}""")
-        expect([70,75,76])
-        page.locator('#row-78 input').check()
-        expect([70,75,76,78])
-        page.wait_for_function('JSON.stringify(window.previewIDs)==="[70,75,76,78]"')
-        page.locator('#select-ps').click();page.wait_for_function('window.submitted.length===4')
-        assert page.evaluate('window.submitted')==[70,75,76,78]
-        page.locator('#row-75 .layer-name').dblclick()
-        page.wait_for_selector('#inline-name');expect([70,75,76,78])
-        page.keyboard.press('Escape')
+        check(2)
+        swatch=page.locator('#row-2 .swatch')
+        swatch.click()
+        palette=page.locator('#dialog-body .palette').first
+        colors=palette.locator('.color-chip').evaluate_all('xs=>xs.map(x=>getComputedStyle(x).backgroundColor)')
+        assert len(set(colors))==12 and all(c!='rgba(0, 0, 0, 0)' for c in colors[1:])
+        assert palette.get_by_role('button',name='红色',exact=True).evaluate('e=>e.tagName')=='DIV'
+        page.get_by_role('button',name='红色',exact=True).click()
+        assert '红色' in page.locator('#dialog-body .group-summary').inner_text()
+        page.locator('#sync-color').check()
+        assert page.get_by_role('button',name='PS 红色',exact=True).evaluate('e=>getComputedStyle(e).backgroundColor')==colors[1]
+        page.locator('#sync-color').uncheck()
+        page.locator('#confirm').click();page.wait_for_selector('#veil',state='hidden')
+        assert swatch.evaluate('e=>getComputedStyle(e).backgroundColor')==colors[1]
+        swatch.click();page.locator('#custom-color').fill('#249BCF');page.locator('#confirm').click()
+        page.wait_for_selector('#veil',state='hidden')
+        assert swatch.evaluate('e=>getComputedStyle(e).backgroundColor')=='rgb(36, 155, 207)'
         stage=page.locator('#stage')
         def image_width(): return page.locator('#resource').bounding_box()['width']
         def scroll(): return page.locator('#scroll').evaluate('e=>e.scrollTop')
@@ -77,6 +114,24 @@ with sync_playwright() as pw:
         stage.hover();initial=image_width();pos=scroll();reads=page.evaluate('window.previews')
         page.mouse.wheel(0,-120);page.wait_for_timeout(100)
         assert image_width()>initial and scroll()==pos
+        # Drag the actual input surface, including diagonally with a narrow image.
+        # A layer-name click must preserve pan, scale, pixels and all checkboxes.
+        image=page.locator('#resource');frame_box=stage.bounding_box()
+        x=frame_box['x']+frame_box['width']/2;y=frame_box['y']+frame_box['height']/2
+        start=image.bounding_box();selected=ids()
+        page.mouse.move(x,y);page.mouse.down();page.mouse.move(x+32,y+21,steps=5);page.mouse.up()
+        moved=image.bounding_box()
+        assert abs(moved['x']-start['x']-32)<1 and abs(moved['y']-start['y']-21)<1
+        assert moved['width']==start['width'] and scroll()==pos
+        click(5);assert image.bounding_box()==moved and ids()==selected and page.evaluate('window.previews')==reads
+        # Reposition after releasing, leaving the input surface and even losing capture.
+        page.mouse.move(x-18,y-14);assert image.bounding_box()==moved
+        page.mouse.down();page.mouse.move(x,frame_box['y']-15,steps=3);page.mouse.up()
+        end=image.bounding_box();page.mouse.move(x,y);assert image.bounding_box()==end
+        page.locator('#fit').click()
+        centered=image.bounding_box()
+        assert abs(centered['x']+centered['width']/2-x)<1 and abs(centered['y']+centered['height']/2-y)<1
+        pos=scroll();stage.hover();page.mouse.wheel(0,-120);page.wait_for_timeout(100)
         zoom_out();assert abs(image_width()-initial)<1 and scroll()==pos
         page.wait_for_timeout(120)
         page.locator('#zoom-input').evaluate('e=>{e.scrollTop-=180}')
@@ -95,11 +150,12 @@ with sync_playwright() as pw:
         page.locator('#fit').click()
         # The header and empty preview must consume wheel without moving the list.
         page.locator('.preview-bar').hover();page.mouse.wheel(0,130);page.wait_for_timeout(100);assert scroll()==pos
-        page.locator('#all-label').click();page.locator('#all-label').click();expect([])
+        if not page.locator('#all').is_checked(): page.locator('#all-label').click()
+        page.locator('#all-label').click();expect([])
         stage.hover();pos=scroll();page.mouse.wheel(0,360);page.wait_for_timeout(100);assert scroll()==pos
         page.locator('#scroll').evaluate('e=>e.scrollTop=0');page.locator('#rows').locator('.layer-row').first.hover()
         page.mouse.wheel(0,200);page.wait_for_timeout(100);assert scroll()>0
         assert not errors,errors
-        print('PASS',width,'px',root.name,'selection, preview, host IDs, wheel and native scroll isolation',flush=True)
+        print('PASS',width,'px',root.name,'V1.10 checkbox ranges, folder scope, focus and batch IDs, color swatches, pan and zoom',flush=True)
         page.close()
     browser.close()

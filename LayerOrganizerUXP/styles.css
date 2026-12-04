@@ -62,10 +62,11 @@ input[type=text]{height:29px;color:#f1f4f2;background:#1b1d1f;border:1px solid #
 #focus-outline{border:1px solid #91e6ba}
 #focus-label{background:#242927;color:#f2f6f3;font-size:11px;line-height:16px;padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:2px}
 #dialog .actions{margin-top:9px}
-.swatch{width:15px;min-width:15px;min-height:22px;border:0;background:transparent;padding:2px 4px;flex-shrink:0}
-.swatch span{display:block;height:15px;width:5px;border:1px solid #747b7a;border-radius:2px}
-.palette,.group-modes{display:flex;flex-wrap:wrap;margin:5px 0}.palette button{width:25px;height:24px;padding:4px}
-.palette span{display:block;height:12px;border:1px solid #8a9390}.palette [aria-pressed=true],.group-modes [aria-pressed=true]{border-color:#91e6ba}
+.swatch{width:11px;min-width:11px;height:11px;flex-shrink:0;border:1px solid #87918d;border-radius:6px;margin:0 4px 0 1px;cursor:pointer}
+.palette,.group-modes{display:flex;flex-wrap:wrap;margin:5px 0}
+.color-chip{display:flex;align-items:center;justify-content:center;width:25px;height:24px;flex-shrink:0;margin:2px;border:1px solid #616966;border-radius:4px;color:#18241e;cursor:pointer;font-size:15px;font-weight:700}
+.color-chip.no-color{color:#e5ebe7}.color-chip[aria-pressed=true]{border:2px solid #d3ffe7}
+.color-chip:focus,.swatch:focus{outline:1px solid #9ce4c3}.group-modes [aria-pressed=true]{border-color:#91e6ba}
 .group-modes button{font-size:12px;margin:1px;padding:3px 5px}
 #dialog-body{max-height:52vh}.header strong{font-size:16px}.header{padding:8px 12px}
 #preview-area{padding:0 12px;flex-shrink:0}.narrow #preview-area{padding:0 8px}
@@ -80,7 +81,6 @@ input[type=text]{height:29px;color:#f1f4f2;background:#1b1d1f;border:1px solid #
 .check-slot{display:flex;align-items:center;justify-content:center;width:18px;min-width:18px;flex-shrink:0}
 .check-slot input{margin:0}.branch{border-right:1px solid #444b48;height:19px;margin-right:3px}
 .layer-row.group-row{background:#272c2a}.layer-row.group-row.focus{background:#304139}
-.swatch{width:16px;min-width:16px;padding:2px}.swatch span{height:9px;width:9px;border-radius:5px;border:1px solid #85928c}
 #clean-scroll{overflow-y:auto;overflow-x:hidden;flex:1;min-height:0;padding:8px 12px}
 .clean-head,.clean-row,.review-head,.compare-nav{display:flex;align-items:center;min-width:0}
 .clean-head{height:31px;margin-bottom:5px}.clean-head strong,.clean-row strong{font-weight:500;flex:1}
@@ -100,7 +100,8 @@ input[type=text]{height:29px;color:#f1f4f2;background:#1b1d1f;border:1px solid #
 
 /* An independent native scroll target also works on hosts that omit wheel events. */
 #zoom-input{position:absolute;left:0;top:0;bottom:0;right:-28px;overflow-x:hidden;overflow-y:scroll;overscroll-behavior:contain;background:transparent}
-#zoom-track{height:8192px;width:1px;flex-shrink:0;pointer-events:none}
+#zoom-track{height:8192px;width:100%;flex-shrink:0;touch-action:none;user-select:none}
 #stage,#preview-area{overscroll-behavior:contain}
 .layer-row.is-checked{background:#2b3933}.layer-row.is-checked.focus{background:#354a40}
 .layer-row.focus .layer-name{font-weight:600}.layer-row .layer-name{cursor:pointer}
+.scope-count{flex-shrink:0;margin:0 3px;color:#b0bcb5;font-size:10px;white-space:nowrap}
