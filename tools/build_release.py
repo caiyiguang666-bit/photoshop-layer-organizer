@@ -11,6 +11,26 @@ ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "LayerOrganizerUXP"
 
 
+def add_file(archive, name, data):
+    info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.create_system = 3
+    info.external_attr = 0o100644 << 16
+    archive.writestr(info, data)
+
+
+def windows_script(text):
+    return text.replace("\n", "\r\n").encode("utf-8")
+
+
+def package_zip(path, entries):
+    temp = path.with_suffix(".tmp")
+    with zipfile.ZipFile(temp, "w") as archive:
+        for name, data in entries.items():
+            add_file(archive, name, data)
+    temp.replace(path)
+
+
 def build(output_dir):
     manifest = json.loads((PLUGIN / "manifest.json").read_text(encoding="utf-8"))
     version = manifest["version"]
@@ -19,43 +39,45 @@ def build(output_dir):
     if manifest["id"] != "com.layerorganizer.photoshop.uxp":
         raise ValueError("插件 ID 必须与已发布版本一致。")
 
-    files = {
-        path.relative_to(PLUGIN).as_posix(): path.read_bytes()
-        for path in sorted(PLUGIN.rglob("*")) if path.is_file()
-    }
-    template = (ROOT / "installer/windows.cmd.in").read_text(encoding="utf-8")
-    output_dir.mkdir(parents=True, exist_ok=True)
-    output = output_dir / f"Photoshop-Layer-Organizer-v{version}-UXP-Windows.zip"
-    expected = {"main.js", "actions.js", "panel.js", "model.js", "naming.js", "manifest.json", "index.html", "styles.css",
-                *[f"icons/{name}{scale}.png" for name in ("panel-dark","panel-light","plugin") for scale in ("","@2x")]}
+    files = {path.relative_to(PLUGIN).as_posix(): path.read_bytes()
+             for path in sorted(PLUGIN.rglob("*")) if path.is_file()}
+    expected = {"main.js", "actions.js", "panel.js", "model.js", "naming.js", "resource.js",
+                "manifest.json", "index.html", "styles.css"}
+    expected.update(f"icons/{name}{scale}.png" for name in ("panel-dark", "panel-light", "plugin") for scale in ("", "@2x"))
     if set(files) != expected:
-        raise ValueError("安装文件不完整。")
-    temp = output.with_suffix(".tmp")
-    with zipfile.ZipFile(temp, "w", compression=zipfile.ZIP_DEFLATED) as package:
-        for legacy in (False, True):
-            family = "2021" if legacy else "2022plus"
-            folder = "LayerOrganizerUXP" + ("2021" if legacy else "")
-            target = dict(manifest)
-            if legacy:
-                target["id"] += ".ps22"
-                target["host"] = {"app":"PS","minVersion":"22.0.0","maxVersion":"22.99.99","data":{"apiVersion":1}}
-            files["manifest.json"] = json.dumps(target,ensure_ascii=False,indent=2).encode("utf-8")
-            payload = io.BytesIO()
-            with zipfile.ZipFile(payload,"w",compression=zipfile.ZIP_DEFLATED) as archive:
-                for name, data in files.items():
-                    archive.writestr(name,data)
-            script = template.replace("@PLUGIN_VERSION@",version).replace("@PLUGIN_ID@",target["id"]).replace("@DESTINATION@",folder)
-            script += "\n".join(textwrap.wrap(base64.b64encode(payload.getvalue()).decode("ascii"),76)) + "\n"
-            package.writestr(f"UXP/Install-{family}.cmd",script.replace("\n","\r\n").encode("utf-8"))
-        entry = (ROOT / "installer/install-windows.cmd").read_text(encoding="utf-8")
-        package.writestr("Install-Windows.cmd",entry.replace("@VERSION@",version).replace("\n","\r\n").encode("ascii"))
-        package.writestr("README.txt",(ROOT / "installer/README-Windows.txt").read_text(encoding="utf-8").encode("utf-8-sig"))
-    temp.replace(output)
+        raise ValueError("安装文件列表不完整。")
+
+    template = (ROOT / "installer/windows.cmd.in").read_text(encoding="utf-8")
+    entry = (ROOT / "installer/install-windows.cmd").read_text(encoding="utf-8")
+    readme = (ROOT / "installer/README-Windows.txt").read_text(encoding="utf-8").encode("utf-8-sig")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    prefix = f"Photoshop-Layer-Organizer-v{version}"
+    combined = {"Install-Windows.cmd": windows_script(entry.replace("@VERSION@", version)), "README.txt": readme}
+    for family in ("2021", "2022plus"):
+        target = dict(manifest)
+        folder = "LayerOrganizerUXP"
+        if family == "2021":
+            target["id"] += ".ps22"
+            target["host"] = {"app": "PS", "minVersion": "22.0.0", "maxVersion": "22.99.99", "data": {"apiVersion": 1}}
+            folder += "2021"
+        family_files = dict(files)
+        family_files["manifest.json"] = json.dumps(target, ensure_ascii=False, indent=2).encode("utf-8")
+        payload = io.BytesIO()
+        with zipfile.ZipFile(payload, "w") as archive:
+            for name, data in family_files.items():
+                add_file(archive, name, data)
+        script = template.replace("@PLUGIN_VERSION@", version).replace("@PLUGIN_ID@", target["id"]).replace("@DESTINATION@", folder)
+        script += "\n".join(textwrap.wrap(base64.b64encode(payload.getvalue()).decode("ascii"), 76)) + "\n"
+        script_bytes = windows_script(script)
+        combined[f"UXP/Install-{family}.cmd"] = script_bytes
+        package_zip(output_dir / f"{prefix}-PS{family}-Windows.zip", {"Install-Windows.cmd": script_bytes, "README.txt": readme})
+    output = output_dir / f"{prefix}-UXP-Windows.zip"
+    package_zip(output, combined)
     return output
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="打包 Photoshop「整理图层」的 Windows C 盘安装版。")
+    parser = argparse.ArgumentParser(description="生成 Photoshop「整理图层」的 Windows 安装包。")
     parser.add_argument("--output-dir", type=Path, default=ROOT / "dist")
     args = parser.parse_args()
     print(build(args.output_dir))

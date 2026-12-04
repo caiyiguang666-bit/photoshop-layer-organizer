@@ -6,7 +6,7 @@ function createActionHost(ps, helpers) {
   const docRef = id => ({ _ref: 'document', _id: id });
   const layerRef = id => ({ _ref: 'layer', _id: id });
   const props = ['layerID','name','layerSection','layerKind','visible','background','group','layerLocking',
-    'bounds','boundsNoEffects','boundsNoMask','hasUserMask','hasVectorMask','hasFilterMask','layerEffects','mode'];
+    'bounds','boundsNoEffects','boundsNoMask','hasUserMask','hasVectorMask','hasFilterMask','layerEffects','mode','opacity','fillOpacity'];
   const rules = require('./model.js');
   async function current() {
     if (!app.documents.length) return null;
@@ -70,8 +70,9 @@ function createActionHost(ps, helpers) {
       const visible = d.visible === true && !parent.hidden;
       const locked = selfLocked || parent.locked;
       const record = {id:d.layerID,name:d.name,path:path.join(' / '),parents:parent.parents,depth:stack.length-1,
-        group:folder,selfLocked,fullyLocked:locks.protectAll === true,inherited:parent.locked,locked,visible,
-        kind:d.layerKind, hasEffects:!!d.layerEffects,blend:d.mode && d.mode._value,
+        group:folder,selfLocked,fullyLocked:locks.protectAll === true,inherited:parent.locked,locked,visible,ownVisible:d.visible===true,
+        kind:d.layerKind, hasEffects:!!d.layerEffects, hasMask:!!(d.hasUserMask||d.hasVectorMask||d.hasFilterMask),
+        opacity:d.opacity,fillOpacity:d.fillOpacity,blend:d.mode && d.mode._value,
         clipped,background:!!d.background,bounds:bounds(d.boundsNoEffects || d.bounds),effectBounds:bounds(d.bounds),
         empty:!folder && d.layerKind === 1 && visible && !locked && !parent.unsafe && !clipChain && !d.background &&
           !d.hasUserMask && !d.hasVectorMask && !d.hasFilterMask && !d.layerEffects && zero(d.bounds) &&
@@ -166,17 +167,17 @@ function createActionHost(ps, helpers) {
     }
     return modern ? core.executeAsModal(run,{commandName:'选中图层'}) : run();
   }
-  function renameView(s) {
-    const selected = new Set(s.selected);
-    return {docId:s.id,selected:s.selected,layers:s.rows.filter(r=>selectable(r) && selected.has(r.id)).map(r=>({id:r.id,name:r.name,group:r.group}))};
-  }
-  async function renameSelection() { const doc=await current(); return doc ? renameView(await snapshot(doc)) : null; }
   function setName(id,name,docId) { return {_obj:'set',_target:[layerRef(id),docRef(docId)],to:{_obj:'layer',name}}; }
-  function renameLayers(selection,rows,unique) {
-    return edit(selection.docId,'批量重命名图层', before => {
-      const live = renameView(before).layers;
-      if (live.length!==rows.length || rows.some((r,i)=>live[i].id!==r.id || live[i].name!==r.name)) {
-        const error=new Error('图层选取或名称已变化，请重新读取。');
+  function rename(id,rows,unique,frame,approvedPending) {
+    return edit(id,unique?'批量重命名图层':'修改图层名称',async (before,doc)=>{
+      const ids=rows.map(r=>r.id);
+      // An inline edit is allowed on a pending clipping layer even when its checkbox is off.
+      await validateScope(doc,before,ids,frame,unique?approvedPending:ids);
+      const index=new Map(before.rows.map(r=>[r.id,r]));
+      if (new Set(ids).size!==ids.length || rows.some(r=>{
+        const live=index.get(r.id);return !live || !selectable(live) || live.name!==r.name;
+      })) {
+        const error=new Error('图层名称或锁定状态已变化，请重新读取。');
         error.code='STALE_NAMES';throw error;
       }
       const changed = rows.filter(r=>r.nextName!==r.name);
@@ -274,10 +275,6 @@ function createActionHost(ps, helpers) {
     }
     return modern ? core.executeAsModal(locate,{commandName:'定位新组'}) : locate();
   }
-  async function selectedIds(id) {
-    const [r]=await play([{_obj:'get',_target:[{_property:'targetLayersIDs'},docRef(id)]}]);
-    return r.targetLayersIDs.map(v=>v._id);
-  }
-  return {current,snapshot,selectedIds,selectionBounds,renameLayers,renameSelection,group,pick,setLock,deleteEmpty,locateGroup,preview:helpers.preview};
+  return {current,snapshot,selectionBounds,rename,group,pick,setLock,deleteEmpty,locateGroup};
 }
 module.exports = createActionHost;

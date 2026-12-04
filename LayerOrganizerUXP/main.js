@@ -6,26 +6,6 @@ function createPhotoshopHost(photoshop) {
     return imaging.getPixels({ documentID: doc.id, targetSize, colorSpace: 'RGB', componentSize: 8, applyAlpha: alpha });
   }
 
-  async function preview(doc) {
-    if (!imaging) return null;
-    try {
-      const image = await pixels(doc, 540, true);
-      try {
-        const data = await imaging.encodeImageData({ imageData: image.imageData, base64: true });
-        const scale = 2 ** (image.level || 0);
-        const bounds = image.sourceBounds;
-        return { src: `data:image/jpeg;base64,${data}`, bounds: {
-          left: bounds.left * scale, right: bounds.right * scale, top: bounds.top * scale, bottom: bounds.bottom * scale
-        } };
-      } finally {
-        image.imageData.dispose();
-      }
-    } catch (error) {
-      console.warn('Photoshop preview unavailable', error);
-      return null;
-    }
-  }
-
   async function signature(doc) {
     const image = await pixels(doc, 1200, false);
     try {
@@ -37,10 +17,24 @@ function createPhotoshopHost(photoshop) {
     }
   }
 
-  return require('./actions.js')(photoshop, {preview, signature: async doc => {
+  const actions=require('./actions.js')(photoshop, {signature:async doc=>{
     if (!imaging || !imaging.getPixels) return null;
-    try { return await signature(doc); } catch (_) { return null; }
+    try {return await signature(doc);} catch (_) {return null;}
   }});
+  const render=require('./resource.js')(photoshop,require('uxp').storage,actions);
+  // Temporary document rendering and commands from the panel must never interleave.
+  let tail=Promise.resolve(), latest=0;
+  function enqueue(operation){
+    const result=tail.then(operation);
+    tail=result.catch(()=>{});return result;
+  }
+  const host={};
+  for(const name of Object.keys(actions))host[name]=(...args)=>enqueue(()=>actions[name](...args));
+  host.resource=(doc,row)=>{
+    const ticket=++latest;
+    return enqueue(()=>ticket===latest?render(doc,row,()=>ticket===latest):null);
+  };
+  return host;
 }
 
 const { entrypoints } = require('uxp');
