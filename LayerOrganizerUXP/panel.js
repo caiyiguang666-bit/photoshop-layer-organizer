@@ -11,95 +11,94 @@ module.exports=function mount(host){
   let candidates=[],blankIds=new Set(),blankKey='',dismissed=false,created=null,editing=null,batch=null,popup=null,dialog=null,scroll=0;
   let picture=null,zoom=1,panX=0,panY=0,drag=null,previewTicket=0,readTicket=0,lastWidth=0;
 
-  let normalTotal=0,skipTotal=0,renameCount=0,protectedCount=0,pendingCount=0;
-  let protectedIds=new Set(),nodes=new Map(),focusedNode=null;
-  let single=false,checkRevision=0;
+  let normalTotal=0,skipTotal=0,renameCount=0,pendingCount=0;
+  let nodes=new Map(),focusedNode=null;
+  let checkRevision=0,marked=null,scanError=null;
   let previewSource=null,images=new Map(),lastImageKey=null;
   function chooseRow(r,on){
     if(checked.has(r.id)===on)return;
     const change=on?1:-1;
     if(on)checked.add(r.id);else checked.delete(r.id);
     if(canRename(r))renameCount+=change;
-    if(protectedIds.has(r.id))protectedCount+=change;
+
     if(r.pending)pendingCount+=change;
   }
   function indexRows(){
-    protectedIds=new Set();
-    for(const r of doc.rows){
-      if(r.locked)for(const id of r.parents)protectedIds.add(id);
-      if(r.locked||r.background||r.artboard)protectedIds.add(r.id);
-    }
-    normalTotal=0;skipTotal=0;renameCount=0;protectedCount=0;pendingCount=0;
+    normalTotal=0;skipTotal=0;renameCount=0;pendingCount=0;
     for(const r of rows){
       if(!r.disabled&&!r.pending)normalTotal++;
       if(!r.contextOnly&&r.disabled)skipTotal++;
-      if(checked.has(r.id)){if(canRename(r))renameCount++;if(protectedIds.has(r.id))protectedCount++;if(r.pending)pendingCount++;}
+      if(checked.has(r.id)){if(canRename(r))renameCount++;if(r.pending)pendingCount++;}
     }
   }
   function reset(){
-    single=false;rows=[];checked.clear();closed.clear();hasRead=false;focus=null;nativeActive=null;focusEpoch++;created=null;editing=null;batch=null;popup=null;dialog=null;
+    marked=null;scanError=null;rows=[];checked.clear();closed.clear();hasRead=false;focus=null;nativeActive=null;focusEpoch++;created=null;editing=null;batch=null;popup=null;dialog=null;
     candidates=[];blankIds.clear();blankKey='';dismissed=false;picture=null;previewTicket++;
-    normalTotal=skipTotal=renameCount=protectedCount=pendingCount=0;nodes.clear();images.clear();previewSource=null;lastImageKey=null;clearTimeout(previewTimer);
+    normalTotal=skipTotal=renameCount=pendingCount=0;nodes.clear();images.clear();previewSource=null;lastImageKey=null;clearTimeout(previewTimer);
     el('scroll').scrollTop=0;show(el('veil'),false);show(el('inline-options'),false);fit();
   }
   function fit(){zoom=1;panX=panY=0;draw();}
   function draw(){
     const stage=el('stage'),img=el('resource');
-    el('zoom').textContent=Math.round(zoom*100)+'%';el('fit').disabled=!picture;
+    el('fit').disabled=!picture;show(el('focus-outline'),false);show(el('focus-label'),false);
     show(img,!!picture);show(el('empty-preview'),!picture);
     if(!picture)return;
     const w=stage.clientWidth,h=stage.clientHeight;
-    const scale=Math.min((w-12)/picture.width,(h-12)/picture.height)*zoom;
+    const scale=Math.min(1,(w-12)/picture.width,(h-12)/picture.height)*zoom;
     const iw=picture.width*scale,ih=picture.height*scale;
     panX=Math.max(-Math.max(0,(iw-w)/2),Math.min(Math.max(0,(iw-w)/2),panX));
     panY=Math.max(-Math.max(0,(ih-h)/2),Math.min(Math.max(0,(ih-h)/2),panY));
     img.style.width=iw+'px';img.style.height=ih+'px';img.style.left=((w-iw)/2+panX)+'px';img.style.top=((h-ih)/2+panY)+'px';
     stage.style.cursor=zoom>1?'grab':'default';
+    const bounds=picture.locations&&picture.locations.get(marked),row=nodes.get(marked);
+    if(!bounds||!row||!checked.has(marked))return;
+    const left=(w-iw)/2+panX+bounds.left*scale,top=(h-ih)/2+panY+bounds.top*scale;
+    const right=(w-iw)/2+panX+bounds.right*scale,bottom=(h-ih)/2+panY+bounds.bottom*scale;
+    if(right<=0||bottom<=0||left>=w||top>=h)return;
+    const outline=el('focus-outline'),label=el('focus-label');
+    outline.style.left=left+'px';outline.style.top=top+'px';outline.style.width=(right-left)+'px';outline.style.height=(bottom-top)+'px';show(outline,true);
+    label.textContent=row.r.name;label.style.maxWidth=w+'px';show(label,true);
+    label.style.left=Math.max(0,Math.min(w-label.offsetWidth,left))+'px';label.style.top=Math.max(0,Math.min(h-16,top-16))+'px';
   }
   let previewTimer,autoAttempt=null,autoRetryAt=0,polling=false;
   let nativeActive=null,focusEpoch=0;
   const canPreview=r=>!!r&&!r.artboard&&!r.empty&&r.kind!==2&&!r.contextOnly;
-  function setFocus(id){
-    if(focus===id)return;
+  function setFocus(id,locate=false){
+    marked=locate&&checked.has(id)?id:null;
+    if(focus===id){draw();return;}
     if(focusedNode)focusedNode.classList.remove('focus');
     focus=id;focusEpoch++;focusedNode=el('row-'+id);
     if(focusedNode)focusedNode.classList.add('focus');
-    if(single)preview();
+    draw();
   }
   function previewChecks(){
-    single=false;checkRevision++;preview();
+    checkRevision++;preview();
   }
   function preview(){
     const ticket=++previewTicket;clearTimeout(previewTimer);
     if(previewSource!==doc){previewSource=doc;images.clear();lastImageKey=null;}
-    const n=hasRead&&doc&&nodes.get(focus),row=n&&n.r,source=doc;
-    const count=checked.size,id=focus,key=single?'row-'+id:'checked-'+checkRevision;
-    const name=single?(row?row.name:''):(count?'已勾选 '+count+' 层':'');
-    const info=single&&row?(row.inherited?'上级已锁定':row.locked?'已锁定':row.pending?'待核对':row.clipped?'剪切蒙版':row.group?'文件夹':row.visible?'可见':'已隐藏'):'';
-    el('preview-title').textContent=single?'单层预览':'勾选预览';
-    el('preview-mode').textContent=single?'看勾选':'看单层';
-    el('preview-mode').disabled=!hasRead||!doc||(!single&&!canPreview(row));
-    el('preview-name').textContent=name;el('preview-name').setAttribute('title',single&&row?row.path:name);
-    el('preview-info').className=name?'has-focus':'';
+    const source=doc,count=checked.size,key='checked-'+checkRevision;
     const state=el('preview-state'),empty=el('empty-preview');
-    function describe(p){state.textContent=p&&p.note||info;state.setAttribute('title',p&&p.detail||state.textContent);}
-    describe(null);empty.setAttribute('title','');
-    if(!source||!hasRead||!source.frame||(single?!canPreview(row):!count)){
+    function describe(p){state.textContent=p&&p.note||'';state.setAttribute('title',p&&p.detail||state.textContent);}
+    describe(null);empty.setAttribute('title','');show(el('retry'),!!scanError);
+    if(scanError||!source||!hasRead||!source.frame||!count){
       picture=null;lastImageKey=null;fit();
-      empty.textContent=!source||!hasRead||!source.frame?'请先在画布上框选':single?'此层无可预览内容':'请勾选要预览的图层';return;
+      empty.textContent=scanError?'选区读取失败':!source?'请先打开文档':!hasRead||!source.frame?'请先在画布上框选':!rows.some(r=>!r.disabled)?'框内没有可选图层':'请勾选要预览的图层';
+      if(scanError){empty.setAttribute('title',scanError);state.textContent=scanError;}
+      return;
     }
     if(lastImageKey===key&&picture){describe(picture);return;}
     function apply(p){picture=p;lastImageKey=key;describe(p);el('resource').setAttribute('src',p.src);fit();}
     if(images.has(key)){apply(images.get(key));return;}
-    picture=null;lastImageKey=null;fit();empty.textContent=single?'正在读取图层…':'正在合成勾选资源…';
+    picture=null;lastImageKey=null;fit();empty.textContent='正在合成勾选资源…';
     const wanted=()=>ticket===previewTicket&&visible&&!busy&&!batch&&!dialog&&doc===source;
     previewTimer=setTimeout(async()=>{
       if(!wanted())return;
       try{
-        const subject=single?row:rows.filter(r=>checked.has(r.id));
+        const subject=rows.filter(r=>checked.has(r.id));
         const p=await host.focusResource(source,subject,wanted);
         if(!wanted())return;
-        if(!p){empty.textContent=single?'此层无可预览内容':'勾选资源在选区内没有可预览像素';return;}
+        if(!p){empty.textContent='勾选资源在选区内没有可预览像素';return;}
         if(p.src.length<4000000){
           if(images.size>=8)images.delete(images.keys().next().value);
           images.set(key,p);
@@ -110,7 +109,11 @@ module.exports=function mount(host){
       }
     },160);
   }
-  el('preview-mode').addEventListener('click',()=>{single=!single;preview();});
+  el('panel').addEventListener('wheel',e=>{
+    const list=el('scroll');
+    if(!e.deltaY||dialog||el('stage').contains(e.target)||list.contains(e.target))return;
+    list.scrollTop+=e.deltaY;e.preventDefault();
+  },{passive:false});
   el('fit').addEventListener('click',fit);
   el('stage').addEventListener('wheel',e=>{
     if(!picture||!e.deltaY)return;e.preventDefault();e.stopPropagation();
@@ -126,15 +129,15 @@ module.exports=function mount(host){
     reset();
     doc={id:current.id,name:current.name,width:current.width,height:current.height,rows:[],containers:[],frame:null};
     render();preview();
-    el('empty-preview').textContent=message;el('no-rows').textContent=message;status(message);
+    el('empty-preview').textContent=message;status();
   }
   async function refresh(explicit=false){
     const ticket=++readTicket,prior=doc,oldRows=new Map(rows.map(r=>[r.id,r]));
     const current=await host.current();if(ticket!==readTicket)return;
-    if(!current){reset();doc=null;status('请先打开 Photoshop 文档。');render();return;}
+    if(!current){reset();doc=null;status();render();preview();return;}
     const same=prior&&prior.id===current.id;
     const read=explicit||!!(same&&hasRead);
-    if(read)status('正在读取画布选区…');
+    if(read){scanError=null;status();}
     let fresh;
     try{
       fresh=read?await host.readFrame(current):{id:current.id,name:current.name,width:current.width,height:current.height,rows:[],containers:[],frame:null};
@@ -143,7 +146,7 @@ module.exports=function mount(host){
       const active=await host.current();
       if(ticket!==readTicket)return;
       if(!active||active.id!==current.id){await refresh(false);return;}
-      const message='读取失败，请重试「读取画布框选」。';
+      const message='请重新读取选区。';
       if(!same||!hasRead||!prior.frame){
         clearFrame(active,message);
       }else{
@@ -156,7 +159,7 @@ module.exports=function mount(host){
       }
       if(Number(error.number)===9)autoRetryAt=Date.now()+1500;
       const reason=Number(error.number)===9?'Photoshop 正在执行其他操作。':(error.message||String(error));
-      throw Error(message+' '+reason);
+      scanError=reason;preview();return;
     }
     if(ticket!==readTicket)return;
     const active=await host.current();if(ticket!==readTicket)return;
@@ -167,7 +170,7 @@ module.exports=function mount(host){
     const keep=same&&rules.sameFrame(prior.frame,fresh.frame);
     const next=rules.readRows(fresh);
     checked=new Set(next.filter(r=>!r.disabled&&(keep&&oldRows.has(r.id)?checked.has(r.id)&&(!r.pending||oldRows.get(r.id).pending):!r.pending)).map(r=>r.id));
-    if(!keep){single=false;closed.clear();if(explicit||!same)created=null;editing=null;popup=null;focus=null;}
+    if(!keep){marked=null;closed.clear();if(explicit||!same)created=null;editing=null;popup=null;focus=null;}
     doc=fresh;hasRead=read;rows=next;indexRows();
     candidates=rules.relatedEmpties(doc,rows);
     const key=JSON.stringify([doc.id,doc.frame&&[rules.rectKey(doc.frame),doc.frame.maskKey],candidates.map(r=>[r.id,r.path,r.leftHit,r.rightHit,r.beforeId,r.afterId])]);
@@ -178,10 +181,6 @@ module.exports=function mount(host){
       focus=first?first.id:null;
     }
     nativeActive=read?fresh.activeID:null;focusEpoch++;
-    if(explicit){
-      const hits=next.filter(r=>!r.contextOnly&&!r.pending&&!r.disabled).length;
-      status(!fresh.frame?'请先在画布上框选。':'已读取选区 '+Math.round(fresh.frame.right-fresh.frame.left)+' × '+Math.round(fresh.frame.bottom-fresh.frame.top)+' px，达到 85% 的可选图层 '+hits+' 个。');
-    }
     render();preview();
   }
   async function work(action, allowNewDocument=false){
@@ -192,7 +191,7 @@ module.exports=function mount(host){
       await action();
     }catch(error){
       const message=error.message||String(error);status(message,true);
-      if(dialog==='group'){el('dialog-info').className='dialog-error';el('dialog-info').textContent=message;}
+      if(dialog==='group'||dialog==='color'){el('dialog-info').className='dialog-error';el('dialog-info').textContent=message;}
     }
     finally{
       busy=false;
@@ -207,8 +206,8 @@ module.exports=function mount(host){
     }
   }
   function footer(){
-    const reason=!doc?'请先读取画布框选':checked.size<2?'请至少勾选两个独立资源。':protectedCount?'请取消勾选受保护的图层、画板或含锁定子层的组。':'';
-    el('frame').disabled=busy||!doc;
+    const reason=!doc?'请先读取画布框选':!checked.size?'请先勾选要整理的资源。':'';
+    el('retry').disabled=busy||!doc;
     el('select-ps').disabled=busy||!checked.size;el('rename-many').disabled=busy||!renameCount;
     el('create').disabled=busy||(created?created.locked:!!reason);
     el('create').textContent=created?'在 PS 中定位':'创建分组';
@@ -228,17 +227,18 @@ module.exports=function mount(host){
   }
   function render(){
     el('filename').textContent=doc?doc.name:'未打开文档';el('filename').setAttribute('title',el('filename').textContent);
-    show(el('organize'),!batch);show(el('batch'),!!batch);
+    show(el('filename'),!hasRead||!doc||!doc.frame);show(el('preview-area'),!batch);show(el('organize'),!batch);show(el('batch'),!!batch);
     show(el('blanks'),!!candidates.length&&!dismissed,'flex');el('blank-count').textContent='ⓘ　发现 '+candidates.length+' 个空白层';
     counts();renderRows();footer();draw();
   }
   function renderRows(){
     const list=el('rows');list.innerHTML='';nodes.clear();focusedNode=null;
-    const containers=new Map();
+    const containers=new Map(),maxDepth=rows.reduce((depth,row)=>Math.max(depth,row.depth),1);
+    const indentStep=Math.min(10,el('panel').clientWidth*.33/maxDepth);
     for(const r of rows){
       const parent=containers.get(rules.parentOf(r))||list;
       const row=make('div','layer-row'+(r.id===focus?' focus':'')+(r.disabled?' protected':''));row.id='row-'+r.id;const controls={r};nodes.set(r.id,controls);if(r.id===focus)focusedNode=row;
-      const indent=make('span','indent');indent.style.width=Math.min(4,r.depth)*8+'px';row.appendChild(indent);
+      const indent=make('span','indent');indent.style.width=r.depth*indentStep+'px';row.appendChild(indent);
       if(r.group){
         const children=make('div','folder-children');containers.set(r.id,children);
         const toggle=button('folder-toggle','','展开或折叠 '+r.name,()=>{
@@ -250,7 +250,12 @@ module.exports=function mount(host){
       }
       if(!r.contextOnly){
         const box=make('input');box.setAttribute('type','checkbox');box.setAttribute('aria-label','勾选 '+r.name);box.checked=checked.has(r.id);box.disabled=r.disabled||busy;
-        controls.box=box;box.addEventListener('change',()=>{if(busy){box.checked=checked.has(r.id);return;}chooseRow(r,box.checked);created=null;counts();footer();single=false;if(box.checked)setFocus(r.id);previewChecks();});row.appendChild(box);
+        controls.box=box;box.addEventListener('change',()=>{if(busy){box.checked=checked.has(r.id);return;}chooseRow(r,box.checked);created=null;counts();footer();if(box.checked)setFocus(r.id);previewChecks();});row.appendChild(box);
+      }
+      if(r.group){
+        const color=colors.find(v=>v[0]===r.color)||colors[0];
+        const swatch=button('swatch','','修改「'+r.name+'」的色标（'+color[1]+'）',()=>openDialog('color',r));
+        const chip=make('span');chip.style.backgroundColor=color[2];swatch.appendChild(chip);swatch.disabled=!!r.locked;row.appendChild(swatch);
       }
       if(r.group||r.clipped)row.appendChild(make('span','kind',r.group?'▱':'↳'));
       if(editing&&editing.id===r.id){
@@ -258,7 +263,7 @@ module.exports=function mount(host){
         inp.addEventListener('input',()=>{editing.value=inp.value;openOptions(inp,'inline');});
         inp.addEventListener('keydown',e=>editKey(e,inp,'inline'));
       }else{
-        const name=button('layer-name',r.name,r.path,()=>{if(editing)stopEdit();setFocus(r.id);});
+        const name=button('layer-name',r.name,r.path,()=>{if(editing)stopEdit();setFocus(r.id,true);});
         name.addEventListener('dblclick',()=>startEdit(r));row.appendChild(name);
       }
       if(r.group){
@@ -276,10 +281,8 @@ module.exports=function mount(host){
           const control=nodes.get(id).lock;if(control)control.focus();
         }));
       }else row.appendChild(make('span','mark',mark));
-      if(canRename(r)&&(!editing||editing.id!==r.id))row.appendChild(button('edit','✎','修改 '+r.name+' 的名称',()=>startEdit(r)));
       parent.appendChild(row);if(r.group)parent.appendChild(containers.get(r.id));
     }
-    el('no-rows').textContent=rows.length?'':!doc?'请先打开文档':!hasRead?'在画布拖出选框后自动读取':!doc.frame?'请先在画布上框选':'框内没有可选图层';
   }
   function toggleAll(){
     if(busy)return;
@@ -291,7 +294,7 @@ module.exports=function mount(host){
     created=null;counts();footer();previewChecks();
   }
   el('all').addEventListener('change',toggleAll);el('all-label').addEventListener('click',toggleAll);
-  el('frame').addEventListener('click',()=>work(()=>refresh(true),true));
+  el('retry').addEventListener('click',()=>work(()=>refresh(true),true));
   el('select-ps').addEventListener('click',()=>work(async()=>{
     const n=await host.pick(doc.id,selectedRows().map(r=>r.id),doc.frame,manual());status('已在 PS 中选中 '+n+' 层。');
   }));
@@ -324,7 +327,7 @@ module.exports=function mount(host){
     if(!popup)return;const {mode,input}=popup;input.value=item.stem;
     if(mode==='inline')editing.value=item.stem;
     else{batch.choice=item;recompute();}
-    closeOptions();input.focus();
+    closeOptions();input.focus();if(input.setSelectionRange)input.setSelectionRange(input.value.length,input.value.length);
   }
   function editKey(e,input,mode){
     if(e.isComposing||e.keyCode===229)return;
@@ -417,10 +420,31 @@ module.exports=function mount(host){
     el('dialog-info').textContent='已选 '+blankIds.size+' / '+candidates.length+' 层';
     el('confirm').textContent='删除 '+blankIds.size+' 层';el('confirm').disabled=!blankIds.size||busy;
   }
-  function openDialog(type){
+  const colors=[
+    ['none','无色','transparent'],['red','红色','#df6662'],['orange','橙色','#ea9c53'],['yellowColor','黄色','#e8ca60'],
+    ['grain','绿色','#71b478'],['blue','蓝色','#58a0e0'],['violet','紫色','#a38bd8'],['gray','灰色','#939699'],
+    ['magenta','洋红','#d769ab'],['seafoam','海绿','#67bfac'],['indigo','靛蓝','#7974be'],['fuchsia','紫红','#c975d5']
+  ];
+  let dialogColor='none',groupMode='loose',colorFolder=null;
+  function palette(body,initial){
+    dialogColor=initial;
+    const label=make('div','group-summary','颜色标签'),bar=make('div','palette');body.appendChild(label);body.appendChild(bar);
+    const buttons=new Map();
+    for(const [value,name,hex] of colors.slice(0,doc.hostMajor>=25?colors.length:8)){
+      const b=button('','',name,()=>{
+        dialogColor=value;for(const [key,other] of buttons)other.setAttribute('aria-pressed',String(key===value));label.textContent='颜色标签 · '+name;
+      });
+      const fill=make('span');fill.style.backgroundColor=hex;b.appendChild(fill);bar.appendChild(b);buttons.set(value,b);
+      b.setAttribute('aria-pressed',String(initial===value));if(initial===value)label.textContent='颜色标签 · '+name;
+    }
+  }
+  function openDialog(type,folder=null){
     if(busy||!doc)return;scroll=el('scroll').scrollTop;stopEdit();previewTicket++;clearTimeout(previewTimer);dialog=type;el('dialog-info').className='';const body=el('dialog-body');body.innerHTML='';
     el('confirm').className=type==='blanks'?'danger':'primary';show(el('veil'),true,'flex');
-    if(type==='blanks'){
+    if(type==='color'){
+      colorFolder=folder;el('dialog-title').textContent='文件夹颜色标签';el('dialog-info').textContent=folder.name;
+      el('cancel').textContent='取消';el('confirm').textContent='应用';el('confirm').disabled=false;palette(body,folder.color||'none');
+    }else if(type==='blanks'){
       el('dialog-title').textContent='删除空白图层？';el('cancel').textContent='全部保留';
       for(const r of candidates){
         const label=make('label','review-line'),c=make('input');c.setAttribute('type','checkbox');c.checked=blankIds.has(r.id);
@@ -428,26 +452,37 @@ module.exports=function mount(host){
       }
       blankCount();el('cancel').focus();
     }else{
-      const plan=rules.groupPlan(doc,checked);
-      el('dialog-title').textContent='创建分组';el('dialog-info').textContent='将分组 '+plan.ids.length+' 层';
+      groupMode='loose';
+      el('dialog-title').textContent='创建分组';
       el('cancel').textContent='取消';el('confirm').textContent='创建分组';
       const field=make('input');field.id='group-name';field.setAttribute('type','text');field.setAttribute('aria-label','组名');field.value='图层组';
-      field.addEventListener('input',()=>el('confirm').disabled=!field.value.trim());body.appendChild(field);
+      body.appendChild(field);
       field.addEventListener('keydown',e=>{
         if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();submitDialog();}
       });
+      const modes=make('div','group-modes'),options=new Map(),plans=new Map();body.appendChild(modes);
+      for(const [mode,name] of [['loose','同级散层'],['whole','整组加入'],['copy','复制到新组']]){
+        const b=button('',name,name,()=>{groupMode=mode;describe();});modes.appendChild(b);options.set(mode,b);
+      }
+      const refs=new Map(doc.rows.map(r=>[r.id,r])),summary=make('div','group-summary');body.appendChild(summary);
+      palette(body,'none');
       const label=make('label','review-line'),c=make('input');c.id='group-lock';c.setAttribute('type','checkbox');label.appendChild(c);label.appendChild(make('span','','创建后锁定'));body.appendChild(label);
-      const refs=new Map(doc.rows.map(r=>[r.id,r]));
-      const summary=make('div','group-summary');body.appendChild(summary);
       function describe(){
-        el('dialog-info').textContent=plan.reason||'将分组 '+plan.ids.length+' 项';
+        if(!plans.has(groupMode))plans.set(groupMode,rules.groupPlan(doc,checked,groupMode));
+        const plan=plans.get(groupMode),names=ids=>ids.map(k=>refs.get(k).name).join('、');
+        for(const [m,b] of options)b.setAttribute('aria-pressed',String(m===groupMode));
+        el('dialog-info').textContent=groupMode==='loose'?'将打组 '+plan.ids.length+' 个散层，保留 '+plan.groups.length+' 个已有组':
+          (groupMode==='copy'?'将复制 ':'将加入 ')+plan.ids.length+' 项';
         const notes=[];
+        if(plan.ids.length)notes.push('资源：'+names(plan.ids));
+        if(plan.groups.length&&groupMode==='loose')notes.push('原位保留：'+names(plan.groups));
+        if(plan.groups.length&&groupMode==='whole')notes.push('整组加入（含框外子层）：'+names(plan.groups));
+        if(groupMode==='copy')notes.push('原图层留在原位。新组初始隐藏，可在 PS 中打开查看副本。');
+        if(plan.retained.length)notes.push('共享基底留在原位：'+names(plan.retained));
         if(plan.mask)notes.push('将添加画布蒙版');
-        if(plan.shells.length||plan.edges.length)notes.push('将保留原样式和剪切关系');
-        if(plan.retained.length)notes.push('共享底层留在原位：'+plan.retained.map(k=>refs.get(k).name).join('、'));
-        if(!plan.reason)notes.push('新组位置：'+(plan.parent?refs.get(plan.parent).path:'文档顶层'));
-        summary.textContent=notes.join(' · ');
-        el('confirm').disabled=!field.value.trim()||!!plan.reason||busy;
+        if(plan.mattes.length)notes.push('剪切基底（依赖）：'+names(plan.mattes));
+        if(plan.reason)notes.push(plan.reason);
+        summary.textContent=notes.join('；');el('confirm').disabled=!field.value.trim()||!!plan.reason||busy;
       }
       field.addEventListener('input',describe);describe();
       field.focus();if(field.select)field.select();
@@ -465,20 +500,23 @@ module.exports=function mount(host){
     if(type==='group'){el('confirm').textContent='创建中…';el('dialog-info').textContent='正在 Photoshop 中创建分组…';}
     try{
       await work(async()=>{
-        if(dialog==='blanks'){
+        if(dialog==='color'){
+          if(colorFolder.color!==dialogColor)await host.setColor(doc.id,colorFolder.id,dialogColor,colorFolder.color);
+          closeDialog(false);await refresh();status('已更新文件夹色标。');
+        }else if(dialog==='blanks'){
           const chosen=candidates.filter(r=>blankIds.has(r.id));
           try{const n=await host.deleteEmpty(doc.id,chosen,doc.frame);closeDialog(false);await refresh();status('已删除 '+n+' 个空白层。');}
           catch(e){closeDialog(false);await refresh();throw e;}
         }else if(dialog==='group'){
-          const plan=rules.groupPlan(doc,checked);if(plan.reason)throw new Error(plan.reason);
-          const result=await host.group(doc.id,plan.ids,name,lock,{frame:doc.frame,manualPending:manual(),shape:plan.key});
+          const plan=rules.groupPlan(doc,checked,groupMode);if(plan.reason)throw new Error(plan.reason);
+          const result=await host.group(doc.id,plan.requested,name,lock,{mode:groupMode,color:dialogColor,frame:doc.frame,manualPending:manual(),shape:plan.key});
           created=result;closeDialog(false);await refresh();status('已创建「'+result.name+'」。');
         }
       });
     }finally{
       el('cancel').disabled=false;
-      if(dialog==='group'){el('confirm').textContent='创建分组';el('confirm').disabled=!el('group-name').value.trim()||!!rules.groupPlan(doc,checked).reason;}
-      else if(dialog==='blanks')blankCount();
+      if(dialog==='group'){el('confirm').textContent='创建分组';el('confirm').disabled=!el('group-name').value.trim()||!!rules.groupPlan(doc,checked,groupMode).reason;}
+      else if(dialog==='blanks')blankCount();else if(dialog==='color')el('confirm').disabled=false;
     }
   }
   let pointerSubmitTimer;
@@ -490,7 +528,7 @@ module.exports=function mount(host){
     pointerSubmitTimer=setTimeout(()=>{if(dialog==='group'&&field===el('group-name'))submitDialog();},120);
   });
   function layout(){
-    const w=el('panel').clientWidth;if(lastWidth===w)return;lastWidth=w;el('panel').className=w<=300?'narrow':'';draw();
+    const w=el('panel').clientWidth,h=el('panel').clientHeight,key=w+'x'+h;if(lastWidth===key)return;lastWidth=key;el('stage').style.height=Math.round(Math.min(w*.56,h*.36))+'px';el('panel').className=w<=300?'narrow':'';draw();
   }
   async function followActive(){
     if(!doc||dialog||editing||batch||busy)return;
@@ -499,7 +537,7 @@ module.exports=function mount(host){
     if(!visible||busy||doc!==source||editing||dialog||batch)return;
     if(stamp==='none'){
       autoAttempt=null;autoRetryAt=0;
-      if(source.frame)clearFrame(source,'选区已取消。');
+      if(source.frame||scanError)clearFrame(source,'请先在画布上框选');
       return;
     }
     if(!hasRead||stamp!==source.marqueeStamp){

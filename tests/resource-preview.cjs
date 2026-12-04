@@ -97,6 +97,10 @@ async function checkedPreview(){
   }});
   const read=(subject,source=doc)=>reader(source,subject,()=>true);
   const whole=await read([chest,red,folder,blue]);
+  assert.deepEqual(whole.locations.get(10),rect(0,0,3,2));
+  assert.deepEqual(whole.locations.get(12),rect(5,0,6,2));
+  assert.deepEqual(whole.locations.get(9),rect(0,0,6,2));
+  assert(!whole.locations.has(13));
   const color=(pic,x)=>Array.from(pixelsFrom(pic).subarray(1+x*4,5+x*4));
   assert.deepEqual(color(whole,0),[255,0,0,64]);
   assert.deepEqual(color(whole,1),[128,0,127,255]);

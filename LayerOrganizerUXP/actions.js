@@ -16,7 +16,7 @@ function createActionHost(ps, helpers, apiVersion) {
   const ordinal = { _enum: 'ordinal', _value: 'targetEnum' };
   const docRef = id => ({ _ref: 'document', _id: id });
   const layerRef = id => ({ _ref: 'layer', _id: id });
-  const props = ['layerID','name','layerSection','layerKind','visible','background','group','layerLocking',
+  const props = ['color','layerID','name','layerSection','layerKind','visible','background','group','layerLocking',
     'bounds','boundsNoEffects','boundsNoMask','hasUserMask','hasVectorMask','userMaskEnabled','vectorMaskEnabled','hasFilterMask','layerEffects','mode','opacity','fillOpacity','artboardEnabled','artboard'];
   const rules = require('./model.js');
   async function current() {
@@ -80,7 +80,7 @@ function createActionHost(ps, helpers, apiVersion) {
       const clipChain = clipped || !!(previous && previous.clipped);
       const visible = d.visible === true && !parent.hidden;
       const locked = selfLocked || parent.locked;
-      const record = {id:d.layerID,name:d.name,path:path.join(' / '),parents:parent.parents,depth:stack.length-1,
+      const record = {id:d.layerID,name:d.name,color:d.color&&d.color._value||'none',path:path.join(' / '),parents:parent.parents,depth:stack.length-1,
         artboardBounds:bounds(d.artboard && d.artboard.artboardRect),artboard:!!(d.artboardEnabled||d.artboard),group:folder,selfLocked,fullyLocked:locks.protectAll === true,inherited:parent.locked,locked,visible,ownVisible:d.visible===true,
         fullBounds:bounds(d.boundsNoMask),userMask:!!d.hasUserMask,vectorMask:!!d.hasVectorMask,userMaskEnabled:d.userMaskEnabled,vectorMaskEnabled:d.vectorMaskEnabled,filterMask:!!d.hasFilterMask,
         appearanceKey:JSON.stringify(d.layerEffects||null),kind:d.layerKind, hasEffects:!!d.layerEffects, hasMask:!!(d.hasUserMask||d.hasVectorMask||d.hasFilterMask),
@@ -97,7 +97,7 @@ function createActionHost(ps, helpers, apiVersion) {
       }
     }
     if (stack.length !== 1) throw new Error('图层组结构已变化，请重新扫描。');
-    return {id:doc.id,name:doc.name,width:doc.width,height:doc.height,containers,rows,
+    return {id:doc.id,name:doc.name,width:doc.width,height:doc.height,hostMajor:parseInt(app.version,10)||0,containers,rows,
       selected:selected.targetLayersIDs.map(r=>r._id)};
   }
   const selectable = row => !row.locked && !row.background;
@@ -148,7 +148,7 @@ function createActionHost(ps, helpers, apiVersion) {
     if(!refs.some(r=>r&&r._ref==='channel'&&r._property==='selection'))return;
     const epoch=++observation;observedRectangle=null;
     if(helpers.marqueeChanged)helpers.marqueeChanged();
-    if(helpers.imaging)return;
+    if(helpers.imaging&&typeof helpers.imaging.getSelection==='function')return;
     const shape=d.to;
     if(event!=='set'||!shape||shape._obj!=='rectangle'||d.selectionModifier||d.by||
       (d.feather&&Number(d.feather._value||d.feather)>0)||(shape.feather&&Number(shape.feather._value||shape.feather)>0))return;
@@ -273,7 +273,7 @@ function createActionHost(ps, helpers, apiVersion) {
   async function validateScope(doc, snapshot, requested, shownFrame, manualPending, ctx) {
     snapshot.frame = await selectionBounds(doc,snapshot,ctx);
     if (!rules.sameFrame(snapshot.frame,shownFrame))
-      throw new Error('画布选区已变化，请再次点击「读取画布框选」。');
+      throw new Error('画布选区已变化，请等待新选区读取完毕。');
     const approved = new Set(manualPending);
     const allowed = new Set(rules.readRows(snapshot)
       .filter(row=>!row.disabled && (!row.pending || approved.has(row.id))).map(row=>row.id));
@@ -360,13 +360,26 @@ function createActionHost(ps, helpers, apiVersion) {
       }};
     });
   }
+  function colorCommand(refs,color){
+    return {_obj:'set',_target:refs,to:{_obj:'layer',color:{_enum:'color',_value:color}}};
+  }
+  async function setColor(id,folderId,color,previous){
+    return edit(id,'文件夹颜色标签',async before=>{
+      const r=before.rows.find(r=>r.id===folderId);
+      if(!r||!r.group||r.locked||r.color!==previous)throw Error('文件夹或色标已变化，请重新读取。');
+      return {commands:[colorCommand([layerRef(folderId),docRef(id)],color)],verify:after=>{
+        const next=after.rows.find(r=>r.id===folderId);
+        if(!next||next.color!==color)throw Error('Photoshop 未确认此颜色标签。');
+      }};
+    });
+  }
   async function group(id,requested,title,locked,context){
     const engine=require('./grouping.js');
     return edit(id,'创建分组',async(before,doc,ctx)=>{
       const name=title.trim();
       if(!name||/[\u0000-\u001f\u007f]/.test(name))throw Error('请输入有效组名。');
       await validateScope(doc,before,requested,context.frame,context.manualPending,ctx);
-      const p=engine.plan(before,new Set(requested));
+      const p=engine.plan(before,new Set(requested),context.mode);
       if(p.reason)throw Error(p.reason);
       if(p.key!==context.shape)throw Error('图层位置、边界或依赖已变化，请重新读取。');
       const original=new Map(before.rows.map(r=>[r.id,r])),D=docRef(id),target=Object.assign({_ref:'layer'},ordinal);
@@ -386,7 +399,8 @@ function createActionHost(ps, helpers, apiVersion) {
         {_obj:'make',new:{_class:'channel'},at:{_ref:'channel',_enum:'channel',_value:'mask'},using:{_enum:'userMaskEnabled',_value:'revealSelection'}},
         {_obj:'set',_target:[selection,D],to:channel},{_obj:'delete',_target:[channel,D]}];
       let result;
-      const assembleSimple=()=>select(p.ids,id).concat(make(name,true),prop(activeRef,{name}),p.mask?groupMask(p.mask):[],
+      const color=context.color||'none';
+      const assembleSimple=()=>select(p.ids,id).concat(make(name,true),prop(activeRef,{name}),color!=='none'?[colorCommand(activeRef,color)]:[],p.mask?groupMask(p.mask):[],
         locked?[lockCommand(activeRef,true)]:[]);
       async function simple(){
         await selectAllIds(id,p.ids);
@@ -459,12 +473,14 @@ function createActionHost(ps, helpers, apiVersion) {
           }
           stage='设置组名';await selectAllIds(id,[result.outer]);await play([setName(result.outer,name,id)]);
           if(p.mask){stage='添加画布蒙版';await play(groupMask(p.mask));}
+          if(color!=='none')await play([colorCommand(ref(result.outer),color)]);
+          if(p.mode==='copy')await play([{_obj:'hide',null:ref(result.outer)}]);
           if(locked){stage='锁定新组';await play([lockCommand(ref(result.outer),true)]);}
         }catch(e){throw Error(stage+'失败（'+names+'）：'+(e.message||String(e)));}
       }
       let commands=[],legacy;
       if(!modern){
-        if(p.advanced){legacy=engine.compile(before,p,unique,name,locked,groupMask,lockCommand,matteProps);commands=legacy.commands;}
+        if(p.advanced){legacy=engine.compile(before,p,unique,name,locked,groupMask,lockCommand,matteProps,color);commands=legacy.commands;}
         else commands=assembleSimple();
       }
       return {commands,apply:modern?apply:null,observe:legacy?out=>{result=legacy.observeResult(out);}:null,verify:async after=>{
@@ -475,6 +491,7 @@ function createActionHost(ps, helpers, apiVersion) {
           if(!c)throw Error('Photoshop 未返回新组的子层。');
           result={outer:g.id,copies:new Map(),mattes:new Map(),expected:new Map([[g.id,p.ids]])};
         }
+        if(after.rows.find(r=>r.id===result.outer).color!==color)throw Error('新组颜色标签与选择不符。');
         const final=engine.verify(before,after,p,result,name,locked);
         if(signature){const next=await helpers.signature(doc);
           if(!next||!rules.sameItems(signature.dimensions,next.dimensions)||!rules.sameItems(signature.data,next.data))
@@ -506,6 +523,6 @@ function createActionHost(ps, helpers, apiVersion) {
     const [r]=await play([{_obj:'get',_target:[{_property:'layerID'},Object.assign({_ref:'layer'},ordinal),docRef(id)]}]);
     return r.layerID;
   }
-  return {runCommand,current,snapshot,activeLayerID,marqueeStamp,readFrame,selectionBounds,rename,group,pick,setLock,deleteEmpty,locateGroup};
+  return {runCommand,current,snapshot,activeLayerID,marqueeStamp,readFrame,selectionBounds,rename,group,pick,setLock,setColor,deleteEmpty,locateGroup};
 }
 module.exports = createActionHost;

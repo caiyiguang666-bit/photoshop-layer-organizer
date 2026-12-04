@@ -2,15 +2,14 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><title>整理图层</title><link rel="stylesheet" href="styles.css"></head>
 <body><div id="panel" data-api-version="2">
 <div class="header"><strong>整理图层</strong><div id="filename"></div></div>
-<div id="scroll">
-<div id="organize">
-<button id="frame" class="primary wide">读取画布框选</button>
-<div class="preview-bar"><b id="preview-title">预览</b><button id="preview-mode" title="切换勾选合览与高亮单层预览">看单层</button><span id="zoom">100%</span><button id="fit">适合</button></div>
-<div id="stage"><img id="resource" alt="当前图层的透明资源预览"><span id="empty-preview">请先在画布上框选</span></div>
-<div id="preview-info" aria-live="polite"><span id="preview-name"></span><span id="preview-state"></span></div>
+<div id="preview-area">
+<div class="preview-bar"><b>勾选预览</b><button id="fit">适合</button></div>
+<div id="stage"><img id="resource" alt="勾选资源合成预览"><div id="focus-outline"></div><span id="focus-label"></span><span id="empty-preview" role="status">请先在画布上框选</span></div>
+<div id="preview-state"></div><button id="retry" style="display:none">重新读取</button>
+</div><div id="scroll"><div id="organize">
 <button id="blanks" class="wide"><span id="blank-count"></span><span>›</span></button>
 <div class="head-row"><input type="checkbox" id="all" aria-label="全选"><button id="all-label" class="flat">全选</button><span id="count"></span></div>
-<div id="rows"></div><div id="no-rows" class="muted"></div>
+<div id="rows"></div>
 <div id="created"></div>
 </div>
 <div id="batch" style="display:none">

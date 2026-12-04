@@ -120,6 +120,7 @@ function paint(plan,tiles,canvas){
   const {rgba,width,height,box,stepX,stepY}=canvas,{color,masks}=tiles,b=plan.box;
   const x0=Math.max(0,Math.floor((b.left-box.left)/stepX)),x1=Math.min(width,Math.ceil((b.right-box.left)/stepX));
   const y0=Math.max(0,Math.floor((b.top-box.top)/stepY)),y1=Math.min(height,Math.ceil((b.bottom-box.top)/stepY));
+  let extent=null;
   for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
     const dx=box.left+(x+.5)*stepX,dy=box.top+(y+.5)*stepY;
     if(!plan.parts.some(p=>dx>=p.left&&dx<p.right&&dy>=p.top&&dy<p.bottom))continue;
@@ -130,10 +131,15 @@ function paint(plan,tiles,canvas){
       if(mask.components!==3)a*=mask.data[j+mask.components-1]/255;
     }
     if(!a)continue;
+    if(!canvas.frame.alphaAt||canvas.frame.alphaAt(dx,dy)>0){
+      if(!extent)extent={left:x,top:y,right:x+1,bottom:y+1};
+      else{extent.left=Math.min(extent.left,x);extent.right=Math.max(extent.right,x+1);extent.bottom=y+1;}
+    }
     const dst=(y*width+x)*4,under=rgba[dst+3]*(1-a/255),out=a+under;
     for(let c=0;c<3;c++)rgba[dst+c]=Math.round((color.data[s+c]*a+rgba[dst+c]*under)/out);
     rgba[dst+3]=Math.round(out);
   }
+  return extent;
 }
 // A listed child has its own checkbox. A selected folder may supply implicit
 // contents only when no descendant has its own eligible row in the list.
@@ -171,7 +177,7 @@ module.exports=function focusReader(imaging){
     const spanX=box.right-box.left,spanY=box.bottom-box.top,scale=Math.min(1,limit/Math.max(spanX,spanY));
     const width=Math.max(1,Math.ceil(spanX*scale)),height=Math.max(1,Math.ceil(spanY*scale));
     const rgba=new Uint8Array(width*height*4),stepX=spanX/width,stepY=spanY/height;
-    const canvas={rgba,width,height,box,stepX,stepY};
+    const locations=new Map(),canvas={rgba,width,height,box,stepX,stepY,frame:source.frame};
     for(let i=plans.length-1;i>=0;i--){
       if(!wanted())return null;
       const plan=plans[i];
@@ -179,7 +185,11 @@ module.exports=function focusReader(imaging){
         const tiles=await channels(plan,current.get,wanted);
         if(!wanted())return null;
         if(!tiles){failed.push(plan.focus.name);continue;}
-        paint(plan,tiles,canvas);
+        const extent=paint(plan,tiles,canvas);
+        if(extent){
+          locations.set(plan.focus.id,extent);
+          for(const id of plan.focus.parents)locations.set(id,combine(locations.get(id),extent));
+        }
         approximate=approximate||[...plan.chain,...plan.clipping].some(r=>r.hasEffects||r.filterMask||
           (r.opacity!==undefined&&r.opacity!==255)||(r.fillOpacity!==undefined&&r.fillOpacity!==255)||
           !['normal','passThrough',undefined].includes(r.blend));
@@ -194,7 +204,7 @@ module.exports=function focusReader(imaging){
     }
     if(!wanted())return null;
     if(!filled){if(failed.length)throw Error('无法读取：'+failed.join('、'));return null;}
-    const result=encodePNG(rgba,width,height);
+    const result=encodePNG(rgba,width,height);result.locations=locations;
     if(failed.length){result.note=failed.length+' 层无法预览';result.detail=failed.join('、');}
     else if(approximate)result.note='样式以画布为准';
     return result;

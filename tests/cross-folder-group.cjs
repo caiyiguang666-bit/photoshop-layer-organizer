@@ -5,7 +5,7 @@ const rect=(left=0,right=35)=>({left,top:0,right,bottom:5});
 function fixture(major,fail=false){
   const item=(id,name,kids,extra={})=>({id,name,kids,blend:kids?'passThrough':'normal',opacity:255,fill:255,box:rect(),...extra});
   let tree=[item(10,'角色效果',[item(350,'高光',null,{clip:true,box:rect(-12,35)}),item(351,'反光',null,{clip:true}),item(254,'主体',null)],
-    {fx:{stroke:2},mask:true,opacity:200}),item(20,'装饰',[item(246,'星星',null),item(45,'云',null)]),item(30,'背景',null)];
+    {fx:{stroke:2},mask:true,opacity:200}),item(20,'装饰',[item(246,'星星',null),item(45,'云',null)]),item(30,'背景',null),item(31,'玩家名字',null),item(32,'进度条',null),item(33,'金币',null)];
   let selected=[350],serial=1000,modal=false,ticket=null,history=1,mark=null,backup=null,region=rect(),checkpoint=null,commands=[];
   const clone=x=>JSON.parse(JSON.stringify(x));
   function list(nodes,out=[]){for(const r of nodes){out.push(r);if(r.kids)list(r.kids,out);}return out;}
@@ -21,7 +21,7 @@ function fixture(major,fail=false){
   }};}
   const doc={id:77,name:'test.psb',width:35,height:10,get layers(){return tree.map(dom);},get activeLayers(){return selected.map(k=>dom(by(k)));}};
   function dump(nodes,out=[]){for(const r of nodes){
-    out.push({layerID:r.id,name:r.name,layerKind:r.kids?7:1,layerLocking:{protectAll:!!r.locked},visible:true,
+    out.push({layerID:r.id,name:r.name,layerKind:r.kids?7:1,layerLocking:{protectAll:!!r.locked},visible:!r.hidden,color:{_value:r.color||'none'},
       layerSection:{_value:r.kids?'layerSectionStart':'layerSectionContent'},group:!!r.clip,bounds:r.box,boundsNoEffects:r.box,boundsNoMask:r.box,
       mode:{_value:r.blend},layerEffects:r.fx,hasUserMask:!!r.mask,opacity:r.opacity,fillOpacity:r.fill});
     if(r.kids){dump(r.kids,out);out.push({layerSection:{_value:'layerSectionEnd'}});}
@@ -48,8 +48,8 @@ function fixture(major,fail=false){
         }else if(c._obj==='newPlacedLayer'){r.kids=null;r.fx=undefined;r.mask=false;}
         else if(c._obj==='set'){
           if(t._ref==='channel'){if(c.to._obj==='rectangle')region=Object.fromEntries(['left','top','right','bottom'].map(k=>[k,c.to[k]._value]));else region=clone(mark);}
-          else{if(c.to.name)r.name=c.to.name;if(c.to.fillOpacity)r.fill=c.to.fillOpacity._value*2.55;if(c.to.layerLocking)r.locked=c.to.layerLocking.protectAll;}
-        }else if(c._obj==='delete'){
+          else{if(c.to.name)r.name=c.to.name;if(c.to.color)r.color=c.to.color._value;if(c.to.fillOpacity)r.fill=c.to.fillOpacity._value*2.55;if(c.to.layerLocking)r.locked=c.to.layerLocking.protectAll;}
+        }else if(c._obj==='hide'){ref(c.null[0]).hidden=true;}else if(c._obj==='delete'){
           if(t._ref==='channel')mark=null;else{const s=siblings(r.id);s.splice(s.indexOf(r),1);}
         }else if(c._obj==='make'){
           if(c.new){assert.equal(c.using._value,'revealSelection');r.mask=true;r.maskBox=clone(region);}
@@ -74,15 +74,41 @@ function fixture(major,fail=false){
 }
 async function run(major,chosen,fail){
   const m=fixture(major,fail),before=await m.api.snapshot(m.doc),initial=JSON.stringify(m.tree());
-  const p=grouping.plan(before,new Set(chosen));assert.equal(p.reason,'');assert(p.mask);assert.deepEqual(p.mattes,[254]);
-  const send=()=>m.api.group(77,chosen,'草稚京',true,{frame:rect(),manualPending:[],shape:p.key});
+  const p=grouping.plan(before,new Set(chosen),'copy');assert.equal(p.reason,'');assert(p.mask);
+  assert.deepEqual(p.mattes,chosen.includes(254)?[]:[254]);
+  const send=()=>m.api.group(77,chosen,'草稚京',true,{frame:rect(),manualPending:[],shape:p.key,mode:'copy',color:'blue'});
   if(fail){await assert.rejects(send,/合成发生变化/);assert.equal(JSON.stringify(m.tree()),initial);assert.deepEqual(m.region(),rect());return;}
-  const g=await send(),root=m.by(g.id);assert(root.locked);assert.deepEqual(root.maskBox,{left:0,top:0,right:35,bottom:10});
-  assert.equal(m.tree()[0].id,g.id);assert.equal(m.by(10).kids[0].id,351);assert(m.by(351).clip);assert.deepEqual(m.by(10).kids.map(r=>r.id),[351,254]);
+  const g=await send(),root=m.by(g.id);assert(root.locked&&root.hidden);assert.equal(root.color,'blue');
+  assert.deepEqual(root.maskBox,{left:0,top:0,right:35,bottom:10});
+  assert.equal(m.tree()[0].id,g.id);assert.deepEqual(m.tree().slice(1),JSON.parse(initial));
   const shell=root.kids[0];assert.equal(shell.name,'角色效果');assert.deepEqual(shell.fx,{stroke:2});assert(shell.mask);assert.equal(shell.opacity,200);
-  assert.equal(shell.kids[0].id,350);assert(shell.kids[0].clip);assert.equal(shell.kids[1].fill,0);assert(shell.kids[1].name.includes('剪切基底'));
-  if(chosen.includes(246))assert.equal(root.kids[1].kids[0].id,246);
-  assert(!m.commands.includes('ungroupEvent'));assert.deepEqual(m.region(),rect());assert.equal(m.history(),2);
+  assert.notEqual(shell.kids[0].id,350);assert.equal(shell.kids[0].name,'高光');assert(shell.kids[0].clip);
+  if(chosen.includes(254)){assert.equal(shell.kids[1].name,'主体');assert.equal(shell.kids[1].fill,255);}
+  else{assert.equal(shell.kids[1].fill,0);assert(shell.kids[1].name.includes('剪切基底'));}
+  assert.notEqual(root.kids[1].kids[0].id,246);assert.equal(root.kids[1].kids[0].name,'星星');
+  assert.deepEqual(m.region(),rect());assert.equal(m.history(),2);
 }
-(async()=>{for(const major of [22,24]){for(const ids of [[350,246],[350,254,246]])await run(major,ids,false);await run(major,[350,246],true);}
-console.log('PASS API 1/2 styled parent extraction, shared original base and editable matte, art order, canvas mask, preserved marquee, one history step and rollback');})().catch(e=>{console.error(e);process.exitCode=1;});
+async function protect(major,mode){
+  const m=fixture(major),before=await m.api.snapshot(m.doc),original=JSON.stringify(m.by(10)),chosen=[350,31,32,33];
+  const p=grouping.plan(before,new Set(chosen),mode);assert.equal(p.reason,'');assert.deepEqual(p.groups,[10]);
+  assert.deepEqual(p.ids,mode==='whole'?[10,31,32,33]:[31,32,33]);
+  const result=await m.api.group(77,chosen,'玩家信息',false,{mode,frame:rect(),manualPending:[],shape:p.key,color:'red'});
+  assert.deepEqual(m.by(result.id).kids.map(r=>r.id),p.ids);
+  assert.equal(JSON.stringify(m.by(10)),original);if(mode==='loose')assert.equal(m.tree()[0].id,10);
+  await m.api.setColor(77,result.id,'grain','red');assert.equal(m.by(result.id).color,'grain');
+  await m.api.setColor(77,result.id,'none','grain');assert.equal(m.by(result.id).color,'none');
+}
+async function copyFolder(major){
+  const m=fixture(major),before=await m.api.snapshot(m.doc),original=JSON.stringify(m.tree());
+  const chosen=[20],p=grouping.plan(before,new Set(chosen),'copy');
+  const result=await m.api.group(77,chosen,'装饰副本',false,{mode:'copy',frame:rect(),manualPending:[],shape:p.key});
+  const folder=m.by(result.id);assert(folder.hidden);assert.deepEqual(folder.kids[0].kids.map(r=>r.name),['星星','云']);
+  assert(folder.kids[0].kids.every(r=>r.id!==246&&r.id!==45));
+  assert.equal(JSON.stringify(m.tree().filter(r=>r.id!==folder.id)),original);
+}
+(async()=>{for(const major of [22,24]){
+  for(const ids of [[350,246],[350,254,246]])await run(major,ids,false);
+  await run(major,[350,246],true);await protect(major,'loose');await protect(major,'whole');await copyFolder(major);
+}
+console.log('PASS API 1/2 loose siblings, whole groups, hidden copies, intact original tree, editable clipping dependencies, label readback and rollback');
+})().catch(e=>{console.error(e);process.exitCode=1;});
