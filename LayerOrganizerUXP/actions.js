@@ -19,6 +19,7 @@ function createActionHost(ps, helpers, apiVersion) {
   const props = ['color','layerID','linkedLayerIDs','name','layerSection','layerKind','visible','background','group','layerLocking',
     'bounds','boundsNoEffects','boundsNoMask','hasUserMask','hasVectorMask','userMaskEnabled','vectorMaskEnabled','hasFilterMask','layerEffects','mode','opacity','fillOpacity','artboardEnabled','artboard'];
   const rules = require('./model.js');
+  function staleScope(message){const error=new Error(message);error.code='STALE_SCOPE';return error;}
   async function current() {
     if (!app.documents.length) return null;
     const doc = app.activeDocument;
@@ -29,7 +30,7 @@ function createActionHost(ps, helpers, apiVersion) {
   }
   async function checkDoc(id) {
     const doc = await current();
-    if (!doc || doc.id !== id) throw new Error('当前文档已切换，请重新扫描。');
+    if (!doc || doc.id !== id) throw staleScope('当前文档已切换，请重新确认。');
     return doc;
   }
   async function play(commands, options) {
@@ -281,12 +282,12 @@ function createActionHost(ps, helpers, apiVersion) {
   async function validateScope(doc, snapshot, requested, shownFrame, manualPending, ctx) {
     snapshot.frame = await selectionBounds(doc,snapshot,ctx);
     if (!rules.sameFrame(snapshot.frame,shownFrame))
-      throw new Error('画布选区已变化，请等待新选区读取完毕。');
+      throw staleScope('画布选区已变化，请核对新结果后重试。');
     const approved = new Set(manualPending);
     const allowed = new Set(rules.readRows(snapshot)
       .filter(row=>!row.disabled && (!row.pending || approved.has(row.id))).map(row=>row.id));
     if (!requested.length || requested.some(id=>!allowed.has(id)))
-      throw new Error('图层清单已变化，请重新读取。');
+      throw staleScope('图层清单已变化，请核对图层和锁定状态后重试。');
   }
   async function pick(id, ids, shownFrame, manualPending) {
     async function run(ctx) {
@@ -388,8 +389,8 @@ function createActionHost(ps, helpers, apiVersion) {
       if(!name||/[\u0000-\u001f\u007f]/.test(name))throw Error('请输入有效组名。');
       await validateScope(doc,before,requested,context.frame,context.manualPending,ctx);
       const p=engine.plan(before,new Set(requested),context.mode);
-      if(p.reason)throw Error(p.reason);
-      if(p.key!==context.shape)throw Error('图层位置、边界或依赖已变化，请重新读取。');
+      if(p.reason)throw staleScope(p.reason);
+      if(p.key!==context.shape)throw staleScope('图层位置、边界或依赖已变化，请核对后重新建组。');
       const original=new Map(before.rows.map(r=>[r.id,r])),D=docRef(id),target=Object.assign({_ref:'layer'},ordinal);
       const names=p.ids.map(k=>original.get(k).name).join('、');
       const signature=p.checkPixels?await helpers.signature(doc):null;

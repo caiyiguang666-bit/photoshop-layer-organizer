@@ -1,17 +1,17 @@
 const tools=require('./cleanup.js');
 module.exports=function cleanPanel(host,{el,make,button,show}){
   const page=el('clean-page'),result=el('clean-result'),scanButton=el('scan-clean');
-  const titles={empty:'空白图层',folders:'空文件夹',nested:'待核对嵌套',duplicates:'疑似重复',meta:'元数据'};
-  const units={empty:'层',folders:'组',nested:'处',duplicates:'对',meta:'项'};
+  const titles={empty:'空白图层',folders:'空文件夹',nested:'嵌套精简',meta:'元数据'};
+  const units={empty:'层',folders:'组',nested:'处',meta:'项'};
   let id=null,report=null,section='',running=false,generation=0,review=null,metaError='',drafts={},verified=new Set(),offset=0;
-  let lastScroll=0,renderVersion=0,applied=false;
+  let lastScroll=0,applied=false;
   const note=s=>{el('clean-status').textContent=s;};
   function documentChanged(doc){
     const next=doc?doc.id:null;
     el('clean-doc').textContent=doc?doc.name:'未打开文档';
     if(next!==id){
       id=next;generation++;report=null;review=null;section='';drafts={};verified.clear();applied=false;running=false;lastScroll=0;offset=0;
-      el('clean-scroll').scrollTop=0;note('');render();
+      el('clean-scroll').scrollTop=0;note(next?'检查只读取文档':'请先打开文档');render();
     }
     scanButton.disabled=!id||running;
   }
@@ -32,10 +32,6 @@ module.exports=function cleanPanel(host,{el,make,button,show}){
   function action(label,fn,cls=''){return button(cls,label,label,()=>{if(!running)fn();});}
   function enter(key){lastScroll=el('clean-scroll').scrollTop;section=key;offset=0;render();el('clean-scroll').scrollTop=0;}
   function back(){section='';render();el('clean-scroll').scrollTop=lastScroll;}
-  function line(label,value,fn){
-    const row=make('div','clean-row');row.appendChild(make('strong','',label));row.appendChild(make('span','metric',value));
-    const b=action(fn.text,fn.click);b.disabled=!!fn.disabled;row.appendChild(b);result.appendChild(row);
-  }
   function header(text){const r=make('div','review-head');r.appendChild(action('返回',back,'flat'));r.appendChild(make('strong','',text));result.appendChild(r);}
   function toggle(parent,text,on,fn,disabled=false){
     const line=make('label','review-line'),c=make('input');c.setAttribute('type','checkbox');c.checked=on;c.disabled=disabled;
@@ -43,18 +39,27 @@ module.exports=function cleanPanel(host,{el,make,button,show}){
   }
   const summary=()=>note(applied?'已应用更改 · 已重新检查':'已检查 · 尚未应用更改');
   function render(){
-    renderVersion++;result.innerHTML='';show(scanButton,!section);if(!report)return;
+    result.innerHTML='';show(scanButton,!section);
     if(!section){
-      for(const k of Object.keys(titles)){
-        const n=k==='meta'?(review?review.rows.length:report.metaCount):report[k].length;
-        line(titles[k],n==null?'待查看':n+' '+units[k],{text:k==='meta'?'查看':k==='duplicates'?'对照':k==='nested'?'核对':'复核',
-          disabled:k!=='meta'&&!n,click:()=>{enter(k);if(k==='meta'&&!review)inspect();}});
+      let pair;
+      for(const [i,key] of Object.keys(titles).entries()){
+        if(i%2===0){pair=make('div','clean-pair');result.appendChild(pair);}
+        const count=!report?null:key==='meta'?(review?review.rows.length:report.metaCount):report[key].length;
+        const value=!report?'待检查':count==null?'待查看':count+' '+units[key]+(key==='nested'&&count?'待核对':'');
+        const tile=make('div','clean-tile'),enabled=!!report&&(key==='meta'||count>0);
+        const label=titles[key]+' · '+value;
+        tile.setAttribute('role','button');tile.setAttribute('tabindex',enabled?'0':'-1');
+        tile.setAttribute('aria-label',label);tile.setAttribute('aria-disabled',String(!enabled));
+        const open=()=>{if(!enabled||running)return;enter(key);if(key==='meta'&&!review)inspect();};
+        tile.addEventListener('click',open);
+        tile.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open();}});
+        const icon=make('img');icon.setAttribute('src','icons/clean-'+key+'.png');icon.setAttribute('alt','');
+        tile.appendChild(icon);tile.appendChild(make('strong','',titles[key]));tile.appendChild(make('span','metric',value));pair.appendChild(tile);
       }
-      if(!report.empty.length&&!report.folders.length&&!report.nested.length&&!report.duplicates.length&&(review?review.rows.length:report.metaCount)===0)note('未发现可清洁项');
+      if(report&&!report.empty.length&&!report.folders.length&&!report.nested.length&&(review?review.rows.length:report.metaCount)===0)note('未发现可清洁项');
       return;
     }
     if(section==='meta'){metadata();return;}
-    if(section==='duplicates'){compare();return;}
     if(section==='nested'){nested();return;}
     const k=section,list=report[k],unit=units[k];header('删除'+titles[k]+'？');
     const chosen=drafts[k]||(drafts[k]=new Set(list.map(r=>r.id))),count=make('div','group-summary');result.appendChild(count);
@@ -71,44 +76,39 @@ module.exports=function cleanPanel(host,{el,make,button,show}){
     prev.disabled=!offset;next.disabled=offset+1>=list.length;nav.appendChild(prev);nav.appendChild(make('span','',(offset+1)+' / '+list.length));nav.appendChild(next);result.appendChild(nav);
   }
   function nested(){
-    const list=report.nested;header(titles.nested);pager(list);
+    const list=report.nested;header('嵌套结构对照');if(list.length>1)pager(list);
     const outer=list[offset],tree=tools.index(report.snapshot),inner=tree.children.get(outer.id)[0];
-    result.appendChild(make('strong','clean-caption','移除外层 · '+outer.path));
-    result.appendChild(make('div','clean-detail','保留原组 · '+inner.path+' → '+outer.parents.map(k=>tree.by.get(k).name).concat(inner.name).join(' / ')));
-    if(!verified.has(outer.id)){
+    const passed=verified.has(outer.id),parentPath=outer.parents.map(k=>tree.by.get(k).name).join(' / ')||'文档根目录';
+    result.appendChild(make('strong',passed?'trial-passed':'trial-pending',passed?'核对通过':'待核对'));
+    result.appendChild(make('div','clean-detail','位置　'+parentPath));
+    const comparison=make('div','structure-pair');result.appendChild(comparison);
+    for(const before of [true,false]){
+      const card=make('div','structure-card');comparison.appendChild(card);
+      card.appendChild(make('strong','',before?'调整前':'调整后'));
+      const parent=outer.parents.length?tree.by.get(outer.parents[outer.parents.length-1]).name:'文档';
+      const lines=[[parent,0]];
+      if(before)lines.push([outer.name,1,'拟移除']);
+      lines.push([inner.name,before?2:1,before?'':'保留原组']);
+      for(const [name,depth,flag] of lines){
+        const line=make('div','tree-line');line.style.paddingLeft=(4+depth*7)+'px';
+        const node=make('span','',name);node.setAttribute('title',name);line.appendChild(node);
+        if(flag)line.appendChild(make('small',before?'remove-label':'retain-label',flag));
+        card.appendChild(line);
+      }
+    }
+    result.appendChild(make('div','clean-detail','拟移除：'+outer.name));
+    result.appendChild(make('div','clean-detail','保留：'+inner.name+' 与全部子层'));
+    if(!passed){
       result.appendChild(action('在临时副本中核对',()=>run(async valid=>{
         note('正在核对子层、依赖与画布…');await host.trialNested(id,outer.id,report.stamp);
         if(valid()){verified.clear();verified.add(outer.id);note('核对通过，请确认保留路径。');render();}
       })));return;
     }
-    const apply=action('确认精简',()=>run(async valid=>{
+    const apply=action('确认移除外层',()=>run(async valid=>{
       await host.applyNested(id,outer.id,report.stamp);if(valid()){await scan(valid);if(valid()){applied=true;note('已精简，原子组已保留。');}}
     },true),'primary');apply.disabled=true;
-    toggle(result,'我确认移除「'+outer.name+'」并保留「'+inner.name+'」',false,on=>apply.disabled=!on);result.appendChild(apply);
-  }
-  function compare(){
-    const list=report.duplicates;header('疑似重复对照');pager(list);
-    const pair=list[offset],s=report.snapshot,tree=tools.index(s),ticket=renderVersion;
-    const info=r=>[r.name,r.kind,r.blend,r.opacity,r.fillOpacity,r.hasMask,r.appearanceKey,r.clipped,r.links,r.ownVisible,r.locked];
-    const shape=r=>s.rows.filter(x=>x.parents.includes(r.id)).map(x=>[x.depth-r.depth,...info(x)]);
-    const different=JSON.stringify(shape(pair[0]))!==JSON.stringify(shape(pair[1]))||JSON.stringify(info(pair[0]).slice(1))!==JSON.stringify(info(pair[1]).slice(1));
-    result.appendChild(make('strong','clean-caption',(pair[0].name===pair[1].name?'同名':'范围重叠')+'，'+(different?'结构不同':'已读结构相同')));
-    const cards=make('div','compare-cards');result.appendChild(cards);
-    for(const r of pair){
-      const card=make('div','compare-card'),kids=tree.children.get(r.id),pic=make('div','clean-thumb','外观未核对完成');
-      cards.appendChild(card);card.appendChild(make('b','',r.path));card.appendChild(pic);
-      card.appendChild(make('span','',kids.length+' 个直接子层'));
-      const flags=[r.hasMask?'有蒙版':'无蒙版',r.hasEffects?'有样式':'无样式',r.clipped?'有剪切':'无剪切',r.linked?'有链接':'无链接'];
-      card.appendChild(make('small','',flags.join(' · ')));
-      if(r.bounds)card.appendChild(make('small','',Object.values(r.bounds).join(', ')));
-      const detail=make('div','compare-tree');show(detail,false);
-      card.appendChild(action('展开检查子层',()=>{detail.textContent=s.rows.filter(x=>x.parents.includes(r.id)).map(x=>x.path.slice(r.path.length+3)).join('\n')||'空文件夹';show(detail,detail.style.display==='none');}));
-      card.appendChild(detail);card.appendChild(action('在 PS 中定位',()=>run(async valid=>{await host.locateGroup(id,r.id,true);if(valid())note('已定位「'+r.path+'」');})));
-      const valid=()=>renderVersion===ticket&&section==='duplicates'&&id===s.id;
-      if(host.groupThumbnail)host.groupThumbnail(s,r,valid).then(p=>{if(!p||!valid())return;
-        const img=make('img');img.setAttribute('src',p.src);img.setAttribute('alt',r.name);pic.textContent='';pic.appendChild(img);
-        if(p.note)pic.appendChild(make('small','',p.note));}).catch(()=>{});
-    }
+    toggle(result,'已核对移除与保留项',false,on=>apply.disabled=!on);
+    const bar=make('div','actions');bar.appendChild(action('取消',back));bar.appendChild(apply);result.appendChild(bar);
   }
   function inspect(){run(async valid=>{
     note('正在检查已保存的原文件…');
@@ -131,5 +131,6 @@ module.exports=function cleanPanel(host,{el,make,button,show}){
     result.appendChild(list);result.appendChild(save);update();
   }
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&section&&!running&&page.style.display!=='none'){e.preventDefault();back();}});
+  render();note('请先打开文档');
   return {documentChanged,busy:()=>running};
 };

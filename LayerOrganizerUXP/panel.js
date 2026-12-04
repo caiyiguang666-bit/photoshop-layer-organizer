@@ -108,9 +108,8 @@ module.exports=function mount(host){
   }
   let previewTimer,autoAttempt=null,autoRetryAt=0,polling=false;
   let nativeActive=null,focusEpoch=0;
-  const canPreview=r=>!!r&&!r.artboard&&!r.empty&&r.kind!==2&&!r.contextOnly;
   function setFocus(id,locate=false){
-    marked=locate&&checked.has(id)?id:null;
+    if(locate&&checked.has(id))marked=id;
     if(focus===id){draw();return;}
     if(focusedNode)focusedNode.classList.remove('focus');
     focus=id;focusEpoch++;focusedNode=el('row-'+id);
@@ -314,10 +313,9 @@ module.exports=function mount(host){
     const key=JSON.stringify([doc.id,doc.frame&&[rules.rectKey(doc.frame),doc.frame.maskKey],candidates.map(r=>[r.id,r.path,r.leftHit,r.rightHit,r.beforeId,r.afterId])]);
     if(key!==blankKey){blankIds=new Set(candidates.map(r=>r.id));blankKey=key;dismissed=false;}
     if(created){const g=doc.rows.find(r=>r.group&&r.id===created.id);created=g?{id:g.id,name:g.name,locked:g.locked}:null;}
-    if(!keep||!rows.some(r=>r.id===focus)){
-      const first=rows.find(r=>!r.disabled&&!r.pending&&canPreview(r))||rows.find(canPreview);
-      focus=first?first.id:null;
-    }
+    if(!rows.some(r=>r.id===focus))focus=null;
+    if(!checked.has(marked))marked=null;
+    if(anchor&&!rows.some(r=>r.id===anchor.id&&!r.group&&!r.disabled&&!r.pending&&!r.parents.some(id=>closed.has(id))))anchor=null;
     nativeActive=read?fresh.activeID:null;focusEpoch++;
     render();preview();
   }
@@ -325,10 +323,17 @@ module.exports=function mount(host){
     if(busy)return;busy=true;previewTicket++;clearTimeout(previewTimer);footer();
     try{
       const active=await host.current();
-      if(!allowNewDocument&&(!doc||!active||active.id!==doc.id)){await refresh();return;}
+      if(!allowNewDocument&&(!doc||!active||active.id!==doc.id)){await refresh();status('当前文档已切换，请在新文档重新确认。',true);return;}
       await action();
     }catch(error){
-      const message=error.message||String(error);status(message,true);
+      const message=error.message||String(error);
+      if(error.code==='STALE_SCOPE'||error.code==='STALE_NAMES'){
+        if(dialog)closeDialog(false);
+        if(batch)endBatch();
+        stopEdit();
+        await refresh(true);
+      }
+      status(message,true);
       if(dialog==='group'||dialog==='color'){el('dialog-info').className='dialog-error';el('dialog-info').textContent=message;}
     }
     finally{
@@ -359,9 +364,10 @@ module.exports=function mount(host){
   const manual=()=>selectedRows().filter(r=>r.pending).map(r=>r.id);
   function counts(){
     for(const id of dirtyGroups)paintGroup(id);dirtyGroups.clear();
-    const total=normalTotal+pendingCount,skip=skipTotal;
-    const a=el('all');a.checked=!!total&&checked.size===total;a.indeterminate=checked.size>0&&checked.size<total;
-    a.disabled=busy||!total;el('all-label').disabled=a.disabled;
+    const confirmed=checked.size-pendingCount,skip=skipTotal;
+    const a=el('all');a.checked=normalTotal>0&&confirmed===normalTotal;a.indeterminate=confirmed>0&&confirmed<normalTotal;
+    a.setAttribute('aria-checked',a.indeterminate?'mixed':String(a.checked));
+    a.disabled=busy||!normalTotal;el('all-label').disabled=a.disabled;
     el('count').textContent='已勾选 '+checked.size+' 层'+(skip?'　跳过 '+skip+' 层':'');
   }
   function render(){
@@ -371,9 +377,14 @@ module.exports=function mount(host){
     counts();renderRows();footer();draw();
   }
   function selectionChanged(){
+    if(!checked.has(marked))marked=null;
     created=null;counts();footer();previewChecks();
   }
   function resourceCheck(r,on,shift){
+    if(r.pending){
+      if(!shift&&chooseRow(r,on))selectionChanged();
+      return;
+    }
     let span=[];
     if(shift&&anchor)span=require('./cleanup.js').range(rows,closed,anchor.id,r.id);
     if(span.length)on=anchor.on;
@@ -388,7 +399,7 @@ module.exports=function mount(host){
     if(!group)return;
     const on=group.count!==group.members.length;
     for(const item of group.members)chooseRow(item,on);
-    anchor=null;selectionChanged();
+    selectionChanged();
   }
   function attachCheck(controls,slot){
     const {r}=controls,box=make('input');box.setAttribute('type','checkbox');
@@ -450,7 +461,10 @@ module.exports=function mount(host){
         row.appendChild(colorControl('swatch','修改「'+r.name+'」的色标（'+(preset?preset[1]:value)+'）',
           preset?preset[2]:value,()=>openDialog('color',r)));
       }
-      if(r.group||r.clipped)row.appendChild(make('span','kind',r.group?'▱':'↳'));
+      if(r.group)row.appendChild(make('span','kind','▱'));
+      else if(r.clipped){
+        const clip=make('span','clip-mark');clip.setAttribute('title','剪切蒙版');row.appendChild(clip);
+      }
       if(editing&&editing.id===r.id){
         const inp=make('input','inline-input');inp.id='inline-name';inp.setAttribute('type','text');inp.setAttribute('aria-label','图层新名称');inp.value=editing.value;row.appendChild(inp);
         inp.addEventListener('input',()=>{editing.value=inp.value;openOptions(inp,'inline');});
@@ -459,9 +473,6 @@ module.exports=function mount(host){
         const name=button('layer-name',r.name,r.path,e=>{e.stopPropagation();focusName(r);});
         name.addEventListener('dblclick',e=>{e.stopPropagation();startEdit(r);});
         row.appendChild(name);
-        row.addEventListener('click',e=>{
-          if(e.target===row||e.target===indent||e.target===slot||e.target.tagName==='SPAN'&&e.target.parentNode===row)focusName(r);
-        });
       }
       if(r.group){
         if(controls.box){controls.tally=make('span','scope-count');row.appendChild(controls.tally);paintGroup(r.id);}
@@ -484,13 +495,12 @@ module.exports=function mount(host){
   }
   function toggleAll(){
     if(busy)return;
-    anchor=null;
     const on=checked.size-pendingCount<normalTotal;
     for(const r of rows){
-      if(r.group||r.disabled||(on&&r.pending))continue;
+      if(r.group||r.disabled||r.pending)continue;
       chooseRow(r,on);
     }
-    created=null;counts();footer();previewChecks();
+    selectionChanged();
   }
   el('all').addEventListener('change',toggleAll);el('all-label').addEventListener('click',toggleAll);
   el('retry').addEventListener('click',()=>work(()=>refresh(true),true));
@@ -562,7 +572,7 @@ module.exports=function mount(host){
     const target=selectedRows().filter(canRename);
     if(!target.length)return;
     previewTicket++;clearTimeout(previewTimer);stopEdit();scroll=el('scroll').scrollTop;
-    batch={rows:target.map(r=>({id:r.id,name:r.name,nextName:r.name})),choice:null,frame:doc.frame,manual:manual(),stale:false};
+    batch={rows:target.map(r=>({id:r.id,name:r.name,nextName:r.name})),choice:null,frame:doc.frame,manual:manual()};
     el('template').value='';el('code').value='01';el('batch-count').textContent='已勾选 '+target.length+' 层';
     status();render();renderDrafts();el('scroll').scrollTop=0;el('template').focus();
   }
@@ -591,7 +601,7 @@ module.exports=function mount(host){
     const ids=new Set(batch.rows.map(r=>r.id)),counts=new Map();
     for(const r of doc.rows)if(!ids.has(r.id)){const k=r.name.toLowerCase();counts.set(k,(counts.get(k)||0)+1);}
     for(const r of batch.rows){const k=r.nextName.trim().toLowerCase();counts.set(k,(counts.get(k)||0)+1);}
-    let changed=false,valid=!batch.error&&!batch.stale;
+    let changed=false,valid=!batch.error;
     for(const r of batch.rows){
       const n=r.nextName.trim(),diff=n!==r.name;let error='';
       if(!n)error='名称不能为空';else if(/[\u0000-\u001f\u007f]/.test(n))error='名称含控制字符';
@@ -609,8 +619,8 @@ module.exports=function mount(host){
   el('code').addEventListener('input',recompute);el('cancel-batch').addEventListener('click',()=>{if(!busy){status();endBatch();}});
   el('apply').addEventListener('click',()=>work(async()=>{
     const data=batch.rows.map(r=>({id:r.id,name:r.name,nextName:r.nextName.trim()}));
-    try{const n=await host.rename(doc.id,data,true,batch.frame,batch.manual);endBatch();await refresh();status('已命名 '+n+' 层。');}
-    catch(e){if(e.code==='STALE_NAMES')batch.stale=true;throw e;}
+    const n=await host.rename(doc.id,data,true,batch.frame,batch.manual);
+    endBatch();await refresh();status('已命名 '+n+' 层。');
   }));
   function closeDialog(keep){
     if(dialog==='blanks'&&keep)dismissed=true;
@@ -801,10 +811,10 @@ module.exports=function mount(host){
     polling=true;
     try{
       layout();
-      if(!busy){
+      if(!busy&&!cleaner.busy()){
         const active=await host.current();
-        if(!busy&&(active&&active.id)!==(doc&&doc.id))await refresh();
-        if(!busy){cleaner.documentChanged(active);if(tab==='organize')await followActive();}
+        if(!busy&&!cleaner.busy()&&(active&&active.id)!==(doc&&doc.id))await refresh();
+        if(!busy&&!cleaner.busy()){cleaner.documentChanged(active);if(tab==='organize')await followActive();}
       }
     }catch(e){if(visible&&!busy)status(e.message||String(e),true);}
     finally{polling=false;schedule(600);}

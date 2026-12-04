@@ -38,10 +38,6 @@ function createPhotoshopHost(photoshop) {
   });
   host.inspectMetadata=id=>enqueue(()=>meta().examine(id));
   host.saveMetadata=(id,review,ids)=>enqueue(()=>meta().save(id,review,ids));
-  host.groupThumbnail=(s,r,wanted)=>enqueue(()=>actions.runCommand('读取文件夹缩略图',async()=>{
-    if(!wanted()||!r.bounds||(await actions.current()||{}).id!==s.id)return null;
-    return preview(Object.assign({},s,{frame:r.bounds}),s.rows.filter(l=>!l.group&&l.visible&&l.parents.includes(r.id)),wanted);
-  }));
   return host;
 }
 

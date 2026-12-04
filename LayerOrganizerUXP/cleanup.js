@@ -1,4 +1,4 @@
-const {area,intersection,parentOf}=require('./model.js');
+const {parentOf}=require('./model.js');
 
 function index(snapshot){
   return {by:new Map(snapshot.rows.map(r=>[r.id,r])),children:new Map(snapshot.containers.map(c=>[c.parent,c.layers]))};
@@ -20,22 +20,15 @@ function signature(s){
     r.effectBounds,r.appearanceKey,r.hasMask,r.userMask,r.vectorMask,r.filterMask,r.artboard,r.selfLocked,r.fullyLocked,r.linked,r.userMaskEnabled,r.vectorMaskEnabled,r.blend,r.opacity,r.fillOpacity,r.clipped,r.links,r.empty]));
 }
 function scan(s){
-  const tree=index(s),empty=[],folders=[],nested=[],duplicates=[],groups=[];
+  const tree=index(s),empty=[],folders=[],nested=[];
   for(const r of s.rows){
     if(!r.group){if(r.empty&&safe(r,tree))empty.push(r);continue;}
     if(r.artboard)continue;
     const kids=tree.children.get(r.id)||[];
     if(!kids.length&&safe(r,tree))folders.push(r);
     if(kids.length===1&&kids[0].group)nested.push(r);
-    groups.push(r);
   }
-  // Compare visual peers only. A child necessarily overlaps its own container.
-  for(let i=0;i<groups.length;i++)for(let j=i+1;j<groups.length;j++){
-    const a=groups[i],b=groups[j],same=a.name===b.name;
-    if(!same&&(b.parents.includes(a.id)||a.parents.includes(b.id)))continue;
-    if(same||area(intersection(a.bounds,b.bounds)))duplicates.push([a,b]);
-  }
-  return {snapshot:s,stamp:signature(s),empty,folders,nested,duplicates};
+  return {snapshot:s,stamp:signature(s),empty,folders,nested};
 }
 function inspectNested(s,id){
   const tree=index(s),outer=tree.by.get(id),kids=tree.children.get(id)||[];
@@ -55,7 +48,7 @@ function verifyMove(before,after,id){
   return pair.inner.id;
 }
 function range(rows,closed,anchor,end){
-  const visible=rows.filter(r=>!r.group&&!r.disabled&&!r.contextOnly&&!r.parents.some(k=>closed.has(k)));
+  const visible=rows.filter(r=>!r.group&&!r.disabled&&!r.pending&&!r.contextOnly&&!r.parents.some(k=>closed.has(k)));
   const a=visible.findIndex(r=>r.id===anchor),b=visible.findIndex(r=>r.id===end);
   return a<0||b<0?[]:visible.slice(Math.min(a,b),Math.max(a,b)+1);
 }

@@ -24,6 +24,8 @@ function plan(s,checks,mode='loose'){
   const ids=roots.map(r=>r.id),chosen=new Set(ids),copy=mode==='copy';
   const p={ids,requested:selected.map(r=>r.id),mode,groups:groups.map(r=>r.id),reason:'',shells:[],mattes:[],retained:[],edges:[],mask:null,parent:scope,anchor:null,advanced:false,gaps:false};
   const reject=reason=>Object.assign(p,{reason});
+  if(mode==='loose'&&!ids.length&&new Set(selected.filter(r=>!r.group).map(parent)).size>1)
+    return reject('勾选的散层跨父级，请收窄到同一父级，或明确选择整组加入或复制到新组。');
   if(!ids.length)return reject(groups.length?'此范围只有已有组或组内资源，可选择整组加入或复制到新组。':'请先勾选要整理的资源。');
   const locked=s.rows.find(r=>(chosen.has(r.id)||r.parents.some(k=>chosen.has(k)))&&(r.locked||r.background||r.artboard));
   if(locked)return reject('「'+locked.name+'」受保护，请检查锁定状态或所在画板。');

@@ -23,14 +23,28 @@ rows.push(row(1),row(2,true),row(3,false,[2]),row(4,false,[2],true),row(5,false,
 for(let i=7;i<=80;i++)rows.push(row(i));
 for(const r of rows.filter(r=>r.id===81||r.id===85))r.bounds=r.effectBounds=frame;
 rows.push({...row(90,false,[2]),bounds:{...frame,left:330,right:400},effectBounds:{...frame,left:330,right:400}});
+rows.splice(3,0,{...row(91,false,[2]),clipped:true,bounds:null,effectBounds:null});
 const doc={id:1,name:'demo.psd',width:520,height:120,hostMajor:24,filePath:'C:/fixture/demo.psd',rows,frame,activeID:1,marqueeStamp:'same',
   containers:[null,2,81,85].map(parent=>({parent,layers:rows.filter(r=>(r.parents[r.parents.length-1]||null)===parent)}))};
 window.previews=0;
-const host={current:async()=>doc,marqueeStamp:async()=>'same',readFrame:async()=>doc,activeLayerID:async()=>1,onMarqueeChange(){},
+let active=doc;
+window.lockFirst=()=>{window.staleGroup=true;rows[0].selfLocked=true;};
+window.onlyPending=()=>{rows.forEach(r=>{if(!r.group&&r.id!==91)r.selfLocked=true;});active={...doc,marqueeStamp:'locked'};window.notify();};
+const host={current:async()=>active,marqueeStamp:async()=>active.marqueeStamp,readFrame:async()=>({...active}),activeLayerID:async()=>1,onMarqueeChange(fn){window.notify=fn;},
   focusResource:async(source,items)=>{window.previews++;window.previewIDs=items.map(r=>r.id);
-    return {width:100,height:60,locations:new Map(items.map(r=>[r.id,{left:0,top:0,right:40,bottom:30}])),
+    if(window.delayPreview){window.delayPreview=false;await new Promise(r=>window.resumePreview=r);}
+    return {width:100,height:60,note:items.map(r=>r.id).join(','),locations:new Map(items.map(r=>[r.id,{left:0,top:0,right:40,bottom:30}])),
       src:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jfXcAAAAASUVORK5CYII='};},
-  group:async(id,ids,name)=>{window.groupIDs=ids;return {id:1000,name};},
+  group:async(id,ids,name)=>{
+    if(window.staleGroup){const e=Error('图层清单已变化');e.code='STALE_SCOPE';throw e;}
+    window.groupIDs=ids;return {id:1000,name};},
+  scanClean:async()=>{
+    const outer=row(301,true),inner=row(302,true,[301]);
+    const snapshot={rows:[outer,inner],containers:[{parent:null,layers:[outer]},{parent:301,layers:[inner]},{parent:302,layers:[]}]};
+    return {snapshot,stamp:'trial',empty:[],folders:[],nested:[outer],metaCount:0};
+  },
+  trialNested:async()=>{active={id:100,name:'临时副本'};await new Promise(r=>setTimeout(r,750));active=doc;},
+  applyNested:async()=>{window.applied=true;},
   pick:async(id,ids)=>{window.submitted=ids;return ids.length;}
 };
 """
@@ -72,7 +86,7 @@ with sync_playwright() as pw:
         reads=page.evaluate('window.previews')
         click(3);click(5,'Control');expect(group_ids)
         assert page.locator('#focus-label').inner_text()=='layer5'
-        click(70);expect(group_ids);assert page.locator('#focus-label').is_hidden()
+        click(70);expect(group_ids);assert page.locator('#focus-label').inner_text()=='layer5'
         click(84);assert page.evaluate('window.previews')==reads
         page.locator('#select-ps').click();page.wait_for_function('window.submitted')
         assert page.evaluate('window.submitted')==group_ids
@@ -152,10 +166,50 @@ with sync_playwright() as pw:
         page.locator('.preview-bar').hover();page.mouse.wheel(0,130);page.wait_for_timeout(100);assert scroll()==pos
         if not page.locator('#all').is_checked(): page.locator('#all-label').click()
         page.locator('#all-label').click();expect([])
+        # Pending clipping resources are manual. Header and group totals and the Shift
+        # anchor remain independent of both manual review rows and bulk actions.
+        check(1);check(91);check(3,'Shift');expect([1,3,91])
+        check(91,'Shift');expect([1,3,91])
+        check(2);check(2);expect([1,91])
+        page.locator('#all-label').click();page.locator('#all-label').click();expect([91])
+        assert not page.locator('#all').evaluate('e=>e.checked||e.indeterminate')
+        check(5,'Shift');expect([1,3,91,5])
+        check(91);page.locator('#all-label').click();page.locator('#all-label').click();expect([])
         stage.hover();pos=scroll();page.mouse.wheel(0,360);page.wait_for_timeout(100);assert scroll()==pos
         page.locator('#scroll').evaluate('e=>e.scrollTop=0');page.locator('#rows').locator('.layer-row').first.hover()
         page.mouse.wheel(0,200);page.wait_for_timeout(100);assert scroll()>0
+        check(1);page.wait_for_function("document.querySelector('#preview-state').textContent==='1'")
+        page.evaluate('window.delayPreview=true');check(3)
+        page.wait_for_function('!!window.resumePreview')
+        check(5);page.wait_for_function("document.querySelector('#preview-state').textContent==='1,3,5'")
+        page.evaluate('window.resumePreview()')
+        assert page.locator('#preview-state').inner_text()=='1,3,5'
+        click(3);check(3);check(3)
+        page.wait_for_function("document.querySelector('#preview-state').textContent==='1,3,5'")
+        assert page.locator('#focus-label').is_hidden()
+        page.locator('#create').click();page.evaluate('window.lockFirst()')
+        page.locator('#confirm').click();page.wait_for_selector('#veil',state='hidden')
+        expect([3,5]);assert page.locator('#row-1 input').is_disabled()
+        assert '变化' in page.locator('#status').inner_text()
+        page.locator('#clean-tab').click()
+        tiles=page.locator('.clean-tile')
+        assert tiles.count()==4 and all(t.get_attribute('aria-disabled')=='true' for t in tiles.all())
+        page.locator('#scan-clean').click()
+        # Use a genuine outer/inner pair when verifying the two structure views.
+        page.get_by_role('button',name='嵌套精简 · 1 处待核对').click()
+        assert page.locator('.structure-card').count()==2
+        page.get_by_role('button',name='在临时副本中核对').click()
+        apply=page.get_by_role('button',name='确认移除外层')
+        page.wait_for_selector('.trial-passed');assert apply.is_disabled()
+        page.locator('#clean-result input').check();assert apply.is_enabled()
+        page.get_by_role('button',name='取消',exact=True).click()
+        assert not page.evaluate('!!window.applied')
+        page.locator('#organize-tab').click();expect([3,5])
+        check(91);page.evaluate('window.onlyPending()')
+        page.wait_for_function("document.querySelector('#all').disabled");expect([91])
+        assert page.locator('#all-label').is_disabled() and page.locator('#row-2 .group-check').count()==0
+        check(91);expect([]);assert page.locator('#select-ps').is_disabled()
         assert not errors,errors
-        print('PASS',width,'px',root.name,'V1.10 checkbox ranges, folder scope, focus and batch IDs, color swatches, pan and zoom',flush=True)
+        print('PASS',width,'px',root.name,'V1.11 manual clipping rows, persistent range anchor and focus, batch IDs, swatches, pan and zoom',flush=True)
         page.close()
     browser.close()

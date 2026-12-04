@@ -44,6 +44,7 @@ def build(output_dir):
     expected = {"main.js", "actions.js", "panel.js", "model.js", "naming.js", "resource.js", "selection.js", "quick-preview.js", "focus.js", "grouping.js", "cleanup.js", "clean-panel.js", "metadata.js",
                 "manifest.json", "index.html", "styles.css", "icons/checkerboard.png"}
     expected.update(f"icons/{name}{scale}.png" for name in ("panel-dark", "panel-light", "plugin") for scale in ("", "@2x"))
+    expected.update(f"icons/clean-{name}.png" for name in ("empty", "folders", "nested", "meta"))
     if set(files) != expected:
         raise ValueError("安装文件列表不完整。")
 
