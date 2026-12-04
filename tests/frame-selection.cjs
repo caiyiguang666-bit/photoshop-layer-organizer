@@ -88,7 +88,7 @@ async function checkUxp(major) {
   assert.equal(rows.find(r=>r.id===395).effective.left,0);
   assert.ok(rows.find(r=>r.id===6).disabled);
   assert.ok(!rows.some(r=>r.id===3),'84 percent is below the threshold');
-  assert.deepEqual(rules.groupPlan(snap,new Set([395,394])).missing,[396]);
+  assert.deepEqual(rules.groupPlan(snap,new Set([395,394])).retained,[394]);
   assert.deepEqual(rules.groupPlan(snap,new Set([396,395,394])).ids,[396,395,394]);
   assert.equal(rules.groupPlan(snap,new Set([396,395,394])).reason,'');
   failBatch=true;

@@ -85,7 +85,7 @@ function readRows(snapshot, coverage=coversParts) {
     for (const id of row.parents) ancestors.add(id);
     const contextOnly=!hit && !pending;
     result.push(Object.assign({},row,{effective,pending,contextOnly,
-      disabled:contextOnly || row.inherited || (row.group && row.selfLocked),baseId:base ? base.id : null}));
+      disabled:contextOnly || row.inherited || row.selfLocked,baseId:base ? base.id : null}));
   }
   return result.reverse();
 }
@@ -115,37 +115,5 @@ function relatedEmpties(snapshot,hits) {
   return result;
 }
 
-function groupPlan(snapshot, checks, includeRelated=false) {
-  const roots=set=>snapshot.rows.filter(r=>set.has(r.id)&&!r.parents.some(id=>set.has(id)));
-  const chosen=roots(checks),requested=chosen.map(r=>r.id),chosenIds=new Set(requested),missing=[],affected=[];
-  const result={ids:requested,requested,missing,affected,reason:'',relocate:false};
-  if(!chosen.length)return {...result,reason:'请先勾选要分组的图层。'};
-  for(const container of snapshot.containers){
-    let chain=[];
-    for(const r of container.layers){
-      chain.push(r);
-      if(r.clipped)continue;
-      if(chain.length>1 && chain.some(row=>chosenIds.has(row.id))){
-        affected.push(...chain.slice(0,-1).map(row=>({id:row.id,base:r.id})));
-        missing.push(...chain.filter(row=>!chosenIds.has(row.id)).map(row=>row.id));
-      }
-      chain=[];
-    }
-  }
-  const moved=new Set(includeRelated?requested.concat(missing):requested);
-  const items=roots(moved);
-  result.ids=items.map(r=>r.id);
-  if(items.some(r=>r.locked||r.background||r.artboard) || snapshot.rows.some(r=>r.locked&&r.parents.some(id=>moved.has(id))))
-    return {...result,reason:'请取消勾选受保护的图层、画板或含锁定子层的组。'};
-  const common=items[0].parents.filter((id,i)=>items.every(r=>r.parents[i]===id));
-  result.parent=common.length?common[common.length-1]:null;
-  result.anchor=items[0].parents[common.length]||items[0].id;
-  const siblings=snapshot.rows.filter(r=>parentOf(r)===result.parent);
-  const at=siblings.findIndex(r=>r.id===result.ids[0]);
-  result.relocate=items.some(r=>parentOf(r)!==result.parent)||at<0||
-    !sameItems(siblings.slice(at,at+items.length).map(r=>r.id),result.ids);
-  result.partial=!includeRelated&&missing.length>0;
-  result.paths=items.map(r=>[r.id,r.parents.slice()]);
-  return result;
-}
+const groupPlan=require('./grouping.js').plan;
 module.exports={area,intersection,rectKey,covers,coversParts,surfaces,combine,sameItems,readRows,groupPlan,parentOf,sameFrame,relatedEmpties};

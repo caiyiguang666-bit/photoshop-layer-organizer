@@ -5,8 +5,9 @@
 <div id="scroll">
 <div id="organize">
 <button id="frame" class="primary wide">读取画布框选</button>
-<div class="preview-bar"><b id="preview-title">勾选资源预览</b><span id="preview-state" role="status"></span><button id="update-preview" disabled title="按当前勾选生成完整预览">更新预览</button><span id="zoom">100%</span><button id="fit">适合</button></div>
-<div id="stage"><img id="checkerboard" src="icons/checkerboard.png" alt=""><img id="resource" alt="勾选图层的透明合成预览"><span id="empty-preview">请先在画布上框选</span></div>
+<div class="preview-bar"><b id="preview-title">预览</b><span id="zoom">100%</span><button id="fit">适合</button></div>
+<div id="stage"><img id="resource" alt="当前图层的透明资源预览"><span id="empty-preview">请先在画布上框选</span></div>
+<div id="preview-info" aria-live="polite"><span id="preview-name"></span><span id="preview-state"></span></div>
 <button id="blanks" class="wide"><span id="blank-count"></span><span>›</span></button>
 <div class="head-row"><input type="checkbox" id="all" aria-label="全选"><button id="all-label" class="flat">全选</button><span id="count"></span></div>
 <div id="rows"></div><div id="no-rows" class="muted"></div>

@@ -1,67 +1,88 @@
 const assert=require('node:assert/strict');
-const createActions=require('../LayerOrganizerUXP/actions.js');
-const rules=require('../LayerOrganizerUXP/model.js');
-
-async function check(major,includeRelated) {
-  const box={left:0,top:0,right:10,bottom:10};
-  const row=(id,kids,clipped=false)=>({id,name:String(id),kids,clipped,locked:false,mode:'passThrough'});
-  let tree=[row(10,[row(350,null,true),row(254)]),row(20,[row(246,null,true),row(239,null,true),row(352,null,true),row(202,null,true),row(199)])];
-  let selection=[],modal=false;
-  function parentList(id,nodes=tree){
+const actions=require('../LayerOrganizerUXP/actions.js');
+const grouping=require('../LayerOrganizerUXP/grouping.js');
+const rect=(left=0,right=35)=>({left,top:0,right,bottom:5});
+function fixture(major,fail=false){
+  const item=(id,name,kids,extra={})=>({id,name,kids,blend:kids?'passThrough':'normal',opacity:255,fill:255,box:rect(),...extra});
+  let tree=[item(10,'角色效果',[item(350,'高光',null,{clip:true,box:rect(-12,35)}),item(351,'反光',null,{clip:true}),item(254,'主体',null)],
+    {fx:{stroke:2},mask:true,opacity:200}),item(20,'装饰',[item(246,'星星',null),item(45,'云',null)]),item(30,'背景',null)];
+  let selected=[350],serial=1000,modal=false,ticket=null,history=1,mark=null,backup=null,region=rect(),checkpoint=null,commands=[];
+  const clone=x=>JSON.parse(JSON.stringify(x));
+  function list(nodes,out=[]){for(const r of nodes){out.push(r);if(r.kids)list(r.kids,out);}return out;}
+  const all=()=>list(tree),by=id=>all().find(r=>r.id===id);
+  function siblings(id,nodes=tree){
     if(nodes.some(r=>r.id===id))return nodes;
-    for(const r of nodes){if(r.kids){const found=parentList(id,r.kids);if(found)return found;}}
+    for(const r of nodes){if(r.kids){const result=siblings(id,r.kids);if(result)return result;}}
   }
-  const find=id=>parentList(id).find(r=>r.id===id);
-  const children=nodes=>nodes.map(r=>({id:r.id,get layers(){return r.kids?children(r.kids):undefined;},
-    async moveBefore(other){
-      const src=parentList(r.id);src.splice(src.indexOf(r),1);
-      const dest=parentList(other.id);dest.splice(dest.findIndex(n=>n.id===other.id),0,r);
-    },
-    move(other,where){assert.equal(where,'placeBefore');return this.moveBefore(other);},
-    moveAbove(other){return this.moveBefore(other);}
-  }));
-  function group(name){
-    const src=parentList(selection[0]),at=src.findIndex(n=>n.id===selection[0]);
-    const kids=src.filter(n=>selection.includes(n.id));
-    assert.equal(kids.length,selection.length);
-    const g=row(700,kids);g.name=name;
-    kids.forEach(n=>src.splice(src.indexOf(n),1));src.splice(at,0,g);selection=[g.id];return g;
-  }
-  const doc={id:1,width:10,height:10,name:'test.psd',get layers(){return children(tree);},
-    get activeLayers(){return selection.map(id=>({id}));},
-    async createLayerGroup({fromLayers,name}){assert(modal);assert.deepEqual(fromLayers.map(x=>x.id),selection);return group(name);}
-  };
-  function dump(nodes){
-    const all=[];for(const r of nodes){
-      all.push({layerID:r.id,name:r.name,layerKind:r.kids?7:1,group:r.clipped,layerSection:{_value:r.kids?'layerSectionStart':'layerSectionContent'},layerLocking:{protectAll:r.locked},mode:{_value:r.mode},visible:true,bounds:box});
-      if(r.kids)all.push(...dump(r.kids),{layerSection:{_value:'layerSectionEnd'}});
-    }return all;
-  }
-  const ps={app:{activeDocument:doc,documents:[doc]},constants:{ElementPlacement:{PLACEBEFORE:'placeBefore'}},
-    core:{async executeAsModal(fn){modal=true;try{return await fn({hostControl:{suspendHistory:async()=>1,resumeHistory:async()=>{}}});}finally{modal=false;}}},
-    action:{async batchPlay(cmds){return cmds.map(c=>{
-      if(c._obj==='multiGet')return {list:dump(tree).reverse()};
-      const t=c._target[0],id=t._id||selection[0];
-      if(c._obj==='get'){
-        if(t._ref==='historyState')return {ID:1};
-        return {[t._property]:{layerID:selection[0],hasBackgroundLayer:false,targetLayersIDs:selection.map(_id=>({_id})),selection:{...box,solid:true},documentID:1}[t._property]};
+  function before(r,anchor){const old=siblings(r.id);if(old)old.splice(old.indexOf(r),1);const dst=siblings(anchor.id);dst.splice(dst.indexOf(anchor),0,r);}
+  function dom(r){return {id:r.id,get layers(){return r.kids?r.kids.map(dom):undefined;},async move(dest,where){
+    const ref=by(dest.id);if(where==='before')before(r,ref);
+    else{assert.equal(where,'inside');const old=siblings(r.id);old.splice(old.indexOf(r),1);ref.kids.unshift(r);}
+  }};}
+  const doc={id:77,name:'test.psb',width:35,height:10,get layers(){return tree.map(dom);},get activeLayers(){return selected.map(k=>dom(by(k)));}};
+  function dump(nodes,out=[]){for(const r of nodes){
+    out.push({layerID:r.id,name:r.name,layerKind:r.kids?7:1,layerLocking:{protectAll:!!r.locked},visible:true,
+      layerSection:{_value:r.kids?'layerSectionStart':'layerSectionContent'},group:!!r.clip,bounds:r.box,boundsNoEffects:r.box,boundsNoMask:r.box,
+      mode:{_value:r.blend},layerEffects:r.fx,hasUserMask:!!r.mask,opacity:r.opacity,fillOpacity:r.fill});
+    if(r.kids){dump(r.kids,out);out.push({layerSection:{_value:'layerSectionEnd'}});}
+  }return out;}
+  const ref=t=>t&&t._id?by(t._id):t&&t._name?all().find(r=>r.name===t._name):by(selected[selected.length-1]);
+  async function batchPlay(cmds,opts){
+    if(opts.historyStateInfo){backup={tree:clone(tree),selected:selected.slice(),region:clone(region)};history++;}
+    const out=[];
+    for(const c of cmds){
+      commands.push(c._obj);const t=(c._target||[])[0]||{},r=ref(t);let v={};
+      if(c._obj==='multiGet')v.list=dump(tree).reverse();
+      else if(c._obj==='get'){
+        if(t._ref==='historyState')v.ID=history;
+        else {v[t._property]=({documentID:77,hasBackgroundLayer:false,targetLayersIDs:selected.map(_id=>({_id})),selection:{...region,solid:true},
+          layerID:(ref(c._target[1])||{}).id,group:(ref(c._target[1])||{}).clip===true})[t._property];}
+      }else{
+        assert(major===22||modal);
+        if(c._obj==='select'){
+          if(t._ref==='historyState'){tree=backup.tree;selected=backup.selected;region=backup.region;history=t._id;}
+          else{assert(r,'select unresolved');selected=c.selectionModifier?selected.concat(r.id):[r.id];}
+        }else if(c._obj==='duplicate'){
+          if(t._ref==='channel')mark=clone(region);
+          else{const copy=clone(r);list([copy]).forEach(x=>x.id=++serial);copy.name=c.name;before(copy,r);selected=[copy.id];}
+        }else if(c._obj==='newPlacedLayer'){r.kids=null;r.fx=undefined;r.mask=false;}
+        else if(c._obj==='set'){
+          if(t._ref==='channel'){if(c.to._obj==='rectangle')region=Object.fromEntries(['left','top','right','bottom'].map(k=>[k,c.to[k]._value]));else region=clone(mark);}
+          else{if(c.to.name)r.name=c.to.name;if(c.to.fillOpacity)r.fill=c.to.fillOpacity._value*2.55;if(c.to.layerLocking)r.locked=c.to.layerLocking.protectAll;}
+        }else if(c._obj==='delete'){
+          if(t._ref==='channel')mark=null;else{const s=siblings(r.id);s.splice(s.indexOf(r),1);}
+        }else if(c._obj==='make'){
+          if(c.new){assert.equal(c.using._value,'revealSelection');r.mask=true;r.maskBox=clone(region);}
+          else{const anchor=by(selected[0]),s=siblings(anchor.id),kids=c.from?s.filter(x=>selected.includes(x.id)):[];
+            const g=item(++serial,c.using.name,kids);const at=s.indexOf(anchor);for(const kid of kids)s.splice(s.indexOf(kid),1);s.splice(at,0,g);selected=[g.id];}
+        }else if(c._obj==='move'){before(r,ref(c.to));}
+        else if(c._obj==='groupEvent'||c._obj==='ungroup'){const on=c._obj==='groupEvent';if(!!r.clip===on)throw Error('command unavailable');r.clip=on;}
+        else throw Error('unexpected '+c._obj);
       }
-      assert.equal(modal,major>=23);
-      if(c._obj==='select')selection=c.selectionModifier?selection.concat(id):[id];
-      else if(c._obj==='groupEvent'||c._obj==='ungroupEvent')find(id).clipped=c._obj==='groupEvent';
-      else if(c._obj==='make')group(c.using.name);
-      else if(c._obj==='set'){if(c.to.name)find(id).name=c.to.name;if(c.to.mode)find(id).mode=c.to.mode._value;if(c.to.layerLocking)find(id).locked=c.to.layerLocking.protectAll;}
-      else throw Error(c._obj);return {};
-    });}}
-  };
-  const api=createActions(ps,{signature:async()=>null},major>=23?2:1);
-  const chosen=[350,254,246,239,202,199],snapshot=await api.snapshot(await api.current());
-  const plan=rules.groupPlan(snapshot,new Set(chosen),includeRelated);
-  assert.equal(plan.reason,'');assert(plan.relocate);assert.deepEqual(plan.missing,[352]);
-  const shape=JSON.stringify([plan.ids,plan.paths,plan.parent,plan.anchor,plan.affected,plan.missing]);
-  const result=await api.group(1,chosen,'飞船',true,{frame:box,manualPending:[],includeRelated,shape});
-  assert.equal(result.id,700);assert(result.locked);assert.deepEqual(tree.map(n=>n.id),[700,10,20]);
-  assert.deepEqual(find(700).kids.map(r=>r.id),plan.ids);
-  assert.equal(find(352).clipped,includeRelated);assert.equal(parentList(352),includeRelated?find(700).kids:find(20).kids);
+      out.push(v);
+    }
+    return out;
+  }
+  const ps={app:{activeDocument:doc,documents:[doc]},action:{batchPlay},constants:{ElementPlacement:{PLACEINSIDE:'inside',PLACEBEFORE:'before'}},
+    core:{async executeAsModal(fn){modal=true;try{return await fn({hostControl:{
+      async suspendHistory(){checkpoint={tree:clone(tree),selected:selected.slice(),region:clone(region)};return ++history;},
+      async resumeHistory(k,commit){if(!commit){tree=checkpoint.tree;selected=checkpoint.selected;region=checkpoint.region;history--;}}
+    }});}finally{modal=false;}}}};
+  let captures=0;
+  const api=actions(ps,{signature:async()=>({dimensions:[35,10],data:[fail&&captures++?1:0]})},major===22?1:2);
+  return {api,doc,by,all,tree:()=>tree,commands,region:()=>region,history:()=>history};
 }
-(async()=>{for(const v of [22,24])for(const related of [false,true])await check(v,related);console.log('PASS six layers across two folders, pending clip 352 opt-in, order, naming and lock on both APIs');})().catch(e=>{console.error(e);process.exitCode=1;});
+async function run(major,chosen,fail){
+  const m=fixture(major,fail),before=await m.api.snapshot(m.doc),initial=JSON.stringify(m.tree());
+  const p=grouping.plan(before,new Set(chosen));assert.equal(p.reason,'');assert(p.mask);assert.deepEqual(p.mattes,[254]);
+  const send=()=>m.api.group(77,chosen,'草稚京',true,{frame:rect(),manualPending:[],shape:p.key});
+  if(fail){await assert.rejects(send,/合成发生变化/);assert.equal(JSON.stringify(m.tree()),initial);assert.deepEqual(m.region(),rect());return;}
+  const g=await send(),root=m.by(g.id);assert(root.locked);assert.deepEqual(root.maskBox,{left:0,top:0,right:35,bottom:10});
+  assert.equal(m.tree()[0].id,g.id);assert.equal(m.by(10).kids[0].id,351);assert(m.by(351).clip);assert.deepEqual(m.by(10).kids.map(r=>r.id),[351,254]);
+  const shell=root.kids[0];assert.equal(shell.name,'角色效果');assert.deepEqual(shell.fx,{stroke:2});assert(shell.mask);assert.equal(shell.opacity,200);
+  assert.equal(shell.kids[0].id,350);assert(shell.kids[0].clip);assert.equal(shell.kids[1].fill,0);assert(shell.kids[1].name.includes('剪切基底'));
+  if(chosen.includes(246))assert.equal(root.kids[1].kids[0].id,246);
+  assert(!m.commands.includes('ungroupEvent'));assert.deepEqual(m.region(),rect());assert.equal(m.history(),2);
+}
+(async()=>{for(const major of [22,24]){for(const ids of [[350,246],[350,254,246]])await run(major,ids,false);await run(major,[350,246],true);}
+console.log('PASS API 1/2 styled parent extraction, shared original base and editable matte, art order, canvas mask, preserved marquee, one history step and rollback');})().catch(e=>{console.error(e);process.exitCode=1;});
