@@ -29,6 +29,9 @@ function createPhotoshopHost(photoshop) {
       const valid=()=>wanted()&&!(ctx&&ctx.isCancelled);
       const current=async()=>valid()&&(await actions.marqueeStamp(doc))===doc.marqueeStamp;
       if(!await current())return null;
+      if(Number.isInteger(doc.historyStateID)&&(await actions.historyState(doc.id)).id!==doc.historyStateID){
+        const error=Error('文档已编辑，正在刷新预览。');error.code='STALE_PREVIEW';throw error;
+      }
       const result=await preview(doc,subject,valid);
       return await current()?result:null;
     });

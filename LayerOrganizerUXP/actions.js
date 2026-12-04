@@ -17,7 +17,7 @@ function createActionHost(ps, helpers, apiVersion) {
   const docRef = id => ({ _ref: 'document', _id: id });
   const layerRef = id => ({ _ref: 'layer', _id: id });
   const props = ['color','layerID','linkedLayerIDs','name','layerSection','layerKind','visible','background','group','layerLocking',
-    'bounds','boundsNoEffects','boundsNoMask','hasUserMask','hasVectorMask','userMaskEnabled','vectorMaskEnabled','hasFilterMask','layerEffects','mode','opacity','fillOpacity','artboardEnabled','artboard'];
+    'bounds','boundsNoEffects','boundsNoMask','hasUserMask','hasVectorMask','userMaskEnabled','vectorMaskEnabled','hasFilterMask','layerEffects','layerFXVisible','mode','opacity','fillOpacity','artboardEnabled','artboard'];
   const rules = require('./model.js');
   function staleScope(message){const error=new Error(message);error.code='STALE_SCOPE';return error;}
   async function current() {
@@ -35,8 +35,11 @@ function createActionHost(ps, helpers, apiVersion) {
   }
   async function play(commands, options) {
     const out = await action.batchPlay(commands.map(c => Object.assign({_options:{dialogOptions:'dontDisplay'}}, c)), options || {});
-    const err = out.find(item => item._obj === 'error');
-    if (err) throw new Error(err.message || 'Photoshop 无法完成操作，请重新扫描。');
+    const failed = out.findIndex(item => item._obj === 'error');
+    if (failed>=0) {
+      const error=new Error(out[failed].message || 'Photoshop 无法完成操作，请重新扫描。');
+      error.command=commands[failed];throw error;
+    }
     return out;
   }
   function bounds(raw) {
@@ -83,7 +86,7 @@ function createActionHost(ps, helpers, apiVersion) {
       const folder = section === 'layerSectionStart', parent = stack[stack.length-1];
       if ((!folder && section !== 'layerSectionContent') || !Number.isInteger(d.layerID)) throw new Error('无法识别图层结构。');
       const locks = d.layerLocking || {};
-      const selfLocked = Object.keys(locks).some(k => locks[k] === true);
+      const selfLocked = Object.keys(locks).some(k => k!=='protectNone' && locks[k] === true);
       const path = parent.path.concat([d.name]);
       const clipped = d.group === true, previous = parent.layers[parent.layers.length-1];
       const clipChain = clipped || !!(previous && previous.clipped);
@@ -92,7 +95,7 @@ function createActionHost(ps, helpers, apiVersion) {
       const record = {id:d.layerID,name:d.name,color:d.color&&d.color._value||'none',path:path.join(' / '),parents:parent.parents,depth:stack.length-1,
         artboardBounds:bounds(d.artboard && d.artboard.artboardRect),artboard:!!(d.artboardEnabled||d.artboard),group:folder,selfLocked,fullyLocked:locks.protectAll === true,inherited:parent.locked,locked,visible,ownVisible:d.visible===true,
         fullBounds:bounds(d.boundsNoMask),userMask:!!d.hasUserMask,vectorMask:!!d.hasVectorMask,userMaskEnabled:d.userMaskEnabled,vectorMaskEnabled:d.vectorMaskEnabled,filterMask:!!d.hasFilterMask,
-        appearanceKey:JSON.stringify(d.layerEffects||null),kind:d.layerKind, hasEffects:!!d.layerEffects, hasMask:!!(d.hasUserMask||d.hasVectorMask||d.hasFilterMask),
+        effects:d.layerEffects,fxVisible:d.layerFXVisible!==false,appearanceKey:JSON.stringify(d.layerEffects||null),kind:d.layerKind, hasEffects:!!d.layerEffects, hasMask:!!(d.hasUserMask||d.hasVectorMask||d.hasFilterMask),
         opacity:d.opacity,fillOpacity:d.fillOpacity,blend:d.mode && d.mode._value,
         links:Array.isArray(d.linkedLayerIDs)?d.linkedLayerIDs:[],linked:!!(d.linkedLayerIDs&&d.linkedLayerIDs.length),clipped,background:!!d.background,bounds:bounds(d.boundsNoEffects || d.bounds),effectBounds:bounds(d.bounds),
         empty:!folder && d.layerKind === 1 && visible && !locked && !parent.unsafe && !(d.linkedLayerIDs&&d.linkedLayerIDs.length) && !clipChain && !d.background &&
@@ -261,11 +264,18 @@ function createActionHost(ps, helpers, apiVersion) {
   function readFrame(doc){
     return runCommand('读取画布框选',async ctx=>{
       const stamp=await marqueeStamp(doc);
+      let sampledHistory;
+      try{sampledHistory=(await historyState(doc.id)).id;}catch(_){/* Per-layer reads remain available. */}
       const fresh=await snapshot(doc);
       fresh.frame=await selectionBounds(doc,fresh,ctx);
       if(ctx&&ctx.isCancelled)throw Error('已取消读取画布框选。');
       fresh.marqueeStamp=await marqueeStamp(doc);
       if(stamp!==fresh.marqueeStamp)return null;
+      if(sampledHistory!==undefined){
+        const after=(await historyState(doc.id)).id;
+        if(after!==sampledHistory)return null;
+        fresh.historyStateID=after;
+      }
       try{fresh.activeID=await activeLayerID(doc.id);}catch(_){fresh.activeID=null;}
       return fresh;
     });
@@ -341,13 +351,55 @@ function createActionHost(ps, helpers, apiVersion) {
     });
   }
   function lockCommand(target,on) { return {_obj:'set',_target:target,to:{_obj:'layer',layerLocking:{_obj:'layerLocking',protectAll:on}}}; }
-  function setLock(id,groupId,on) {
-    return edit(id,'锁定或解锁文件夹', before => {
-      const group=before.rows.find(r=>r.id===groupId);
-      if (!group || !group.group || group.inherited || (group.selfLocked && !group.fullyLocked)) throw new Error('文件夹已变化或有其他锁定，请在图层面板中检查。');
-      return {commands:group.fullyLocked===on ? [] : [lockCommand([layerRef(groupId),docRef(id)],on)],
-        verify(after) { if (!after.rows.some(r=>r.id===groupId && r.fullyLocked===on)) throw new Error('Photoshop 未更新文件夹锁。'); }};
-    });
+  async function setLock(id,groupId,on){
+    const target=[Object.assign({_ref:'layer'},ordinal),docRef(id)];
+    // Older hosts accept a set descriptor for an inactive group but leave the
+    // group unchanged. Make it the sole target, then restore PS's selection.
+    async function attempt(useApply){
+      let previous;
+      try{return await edit(id,'锁定或解锁文件夹',async before=>{
+        const group=before.rows.find(r=>r.id===groupId);
+        if(!group||!group.group||group.inherited||(group.selfLocked&&!group.fullyLocked))throw Error('文件夹已变化或有其他锁定，请在图层面板中检查。');
+        if(group.fullyLocked===on)return {commands:[]};
+        const ids=before.selected.slice();
+        if(ids.length>1){
+          const active=await activeLayerID(id),i=ids.indexOf(active);
+          if(i>=0)ids.push(ids.splice(i,1)[0]);
+        }
+        previous=ids;
+        const restore=ids.length?select(ids,id):[{_obj:'selectNoLayers',_target:target}];
+        const lock=useApply?{_obj:'applyLocking',_target:target,layerLocking:{_obj:'layerLocking',[on?'protectAll':'protectNone']:true}}:lockCommand(target,on);
+        const alreadyActive=ids.length===1&&ids[0]===groupId;
+        return {commands:alreadyActive?[lock]:[...select([groupId],id),lock,...restore],verify(after){
+          if(after.selected.length!==ids.length||ids.some(k=>!after.selected.includes(k)))throw Error('未能恢复 Photoshop 原选中图层。');
+          const by=new Map(after.rows.map(r=>[r.id,r]));
+          for(const r of before.rows){
+            const next=by.get(r.id);
+            if(!next||r.id!==groupId&&(next.fullyLocked!==r.fullyLocked||next.selfLocked!==r.selfLocked))
+              throw Error('其他图层的锁状态发生变化，已撤回。');
+          }
+          if(by.get(groupId).fullyLocked!==on){
+            const error=Error('Photoshop 未确认「'+group.name+'」的锁状态。');error.code='LOCK_IGNORED';throw error;
+          }
+        }};
+      });}catch(error){
+        // Selection is a UI state and some hosts do not restore it on undo.
+        if(previous)await runCommand('恢复原选中图层',async()=>{
+          const active=await current();if(!active||active.id!==id)return;
+          const live=await snapshot(active);
+          const same=live.selected.length===previous.length&&previous.every(k=>live.selected.includes(k));
+          if(same&&(previous.length<2||await activeLayerID(id)===previous[previous.length-1]))return;
+          if(previous.length)await selectAllIds(id,previous);
+          else await play([{_obj:'selectNoLayers',_target:target}]);
+        });
+        throw error;
+      }
+    }
+    try{return await attempt(false);}
+    catch(error){
+      if(error.code!=='LOCK_IGNORED'&&!(error.command&&error.command.to&&error.command.to.layerLocking))throw error;
+      return attempt(true);
+    }
   }
   function deleteEmpty(id,rows,shownFrame) {
     return edit(id,'删除勾选的空白图层', async (before,doc,ctx) => {
@@ -603,6 +655,6 @@ function createActionHost(ps, helpers, apiVersion) {
       }};
     });
   }
-  return {runCommand,current,documentPath,scanClean,removeClean,trialNested,applyNested,snapshot,activeLayerID,marqueeStamp,readFrame,selectionBounds,rename,group,pick,setLock,setColor,deleteEmpty,locateGroup};
+  return {runCommand,current,documentPath,scanClean,removeClean,trialNested,applyNested,snapshot,activeLayerID,historyState,marqueeStamp,readFrame,selectionBounds,rename,group,pick,setLock,setColor,deleteEmpty,locateGroup};
 }
 module.exports = createActionHost;

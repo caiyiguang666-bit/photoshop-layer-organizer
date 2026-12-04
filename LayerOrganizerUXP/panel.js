@@ -3,7 +3,7 @@ const naming=require('./naming.js');
 
 module.exports=function mount(host){
   const el=id=>document.getElementById(id);
-  const show=(node,on,type='block')=>{node.style.display=on?type:'none';};
+  const show=(node,on,type='block')=>{const display=on?type:'none';if(node.style.display!==display)node.style.display=display;};
   const make=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;};
   const button=(cls,text,title,click)=>{const n=make('button',cls,text);n.setAttribute('title',title);n.setAttribute('aria-label',title);n.addEventListener('click',click);return n;};
   const status=(text='',err=false)=>{el('status').textContent=text;el('status').className=err?'error':'';};
@@ -31,7 +31,7 @@ module.exports=function mount(host){
   function saveLabel(id,value){const k=keyFor(doc),map=labels();if(value==='none')delete map[id];else map[id]=value;localStorage.setItem(k,JSON.stringify(map));}
   let normalTotal=0,skipTotal=0,renameCount=0,pendingCount=0;
   let nodes=new Map(),focusedNode=null;
-  let checkRevision=0,marked=null,scanError=null;
+  let marked=null,scanError=null;
   let previewSource=null,images=new Map(),lastImageKey=null;
   const groupScopes=new Map(),dirtyGroups=new Set();
   function paintGroup(id){
@@ -117,25 +117,42 @@ module.exports=function mount(host){
     draw();
   }
   function previewChecks(){
-    checkRevision++;preview();
+    draw();preview();
   }
   function preview(){
     const ticket=++previewTicket;clearTimeout(previewTimer);
-    if(previewSource!==doc){previewSource=doc;images.clear();lastImageKey=null;}
-    const source=doc,count=checked.size,key='checked-'+checkRevision;
+    if(previewSource!==doc){
+      const sameView=previewSource&&doc&&previewSource.id===doc.id&&rules.sameFrame(previewSource.frame,doc.frame);
+      if(!sameView){picture=null;fit();}
+      previewSource=doc;images.clear();lastImageKey=null;
+    }
+    const source=doc,count=checked.size,key=Array.from(checked).sort((a,b)=>a-b).join(',');
     const state=el('preview-state'),empty=el('empty-preview');
     function describe(p){state.textContent=p&&p.note||'';state.setAttribute('title',p&&p.detail||state.textContent);}
-    describe(null);empty.setAttribute('title','');show(el('retry'),!!scanError);
+    empty.setAttribute('title','');show(el('retry'),!!scanError);
     if(scanError||!source||!hasRead||!source.frame||!count){
-      picture=null;lastImageKey=null;fit();
+      picture=null;lastImageKey=null;fit();describe(null);
       empty.textContent=scanError?'选区读取失败':!source?'请先打开文档':!hasRead||!source.frame?'请先在画布上框选':!rows.some(r=>!r.group&&!r.disabled)?'框内没有可选图层':'请勾选要预览的图层';
       if(scanError){empty.setAttribute('title',scanError);state.textContent=scanError;}
       return;
     }
     if(lastImageKey===key&&picture){describe(picture);return;}
-    function apply(p){picture=p;lastImageKey=key;describe(p);el('resource').setAttribute('src',p.src);fit();}
+    function apply(p){
+      if(picture&&picture.sourceBounds&&p.sourceBounds){
+        const old=picture.sourceBounds,next=p.sourceBounds,w=stage.clientWidth-12,h=stage.clientHeight-12;
+        const pixelsPerUnit=pic=>Math.min(1,w/pic.width,h/pic.height)*pic.width/(pic.sourceBounds.right-pic.sourceBounds.left);
+        const before=pixelsPerUnit(picture)*zoom;
+        panX+=(next.left+next.right-old.left-old.right)*before/2;
+        panY+=(next.top+next.bottom-old.top-old.bottom)*before/2;
+        zoom=before/pixelsPerUnit(p);
+      }
+      picture=p;lastImageKey=key;describe(p);el('resource').setAttribute('src',p.src);draw();
+    }
+    function unavailable(message,detail=''){
+      picture=null;lastImageKey=null;describe(null);fit();empty.textContent=message;empty.setAttribute('title',detail);
+    }
     if(images.has(key)){apply(images.get(key));return;}
-    picture=null;lastImageKey=null;fit();empty.textContent='正在合成勾选资源…';
+    if(!picture)empty.textContent='正在合成勾选资源…';
     const wanted=()=>ticket===previewTicket&&visible&&tab==='organize'&&!busy&&!batch&&!dialog&&doc===source;
     previewTimer=setTimeout(async()=>{
       if(!wanted())return;
@@ -143,14 +160,17 @@ module.exports=function mount(host){
         const subject=rows.filter(r=>checked.has(r.id));
         const p=await host.focusResource(source,subject,wanted);
         if(!wanted())return;
-        if(!p){empty.textContent='勾选资源在选区内没有可预览像素';return;}
+        if(!p){unavailable('勾选资源在选区内没有可预览像素');return;}
         if(p.src.length<4000000){
           if(images.size>=8)images.delete(images.keys().next().value);
           images.set(key,p);
         }
         apply(p);
       }catch(error){
-        if(wanted()){empty.textContent='当前无法只读预览';empty.setAttribute('title',error.message||String(error));}
+        if(wanted()){
+          if(error.code==='STALE_PREVIEW'){await work(()=>refresh(true));return;}
+          unavailable('当前无法只读预览',error.message||String(error));
+        }
       }
     },160);
   }
@@ -342,7 +362,7 @@ module.exports=function mount(host){
       if(!batch){
         for(const n of nodes.values()){
           if(n.box)n.box.disabled=!n.r.group&&!!n.r.disabled;
-          if(n.lock)n.lock.disabled=!!(n.r.inherited||(n.r.selfLocked&&!n.r.fullyLocked));
+          if(n.lock)n.lock.setAttribute('aria-disabled',String(!!(n.r.inherited||(n.r.selfLocked&&!n.r.fullyLocked))));
         }
         if(editing&&el('inline-name')){closeOptions();el('inline-name').focus();}
       }
@@ -433,6 +453,7 @@ module.exports=function mount(host){
     if(editing)stopEdit();
     setFocus(r.id,true);
   }
+  function icon(name){const img=make('img');img.setAttribute('src','icons/'+name+'.png');img.setAttribute('alt','');return img;}
   function renderRows(){
     const list=el('rows');list.innerHTML='';nodes.clear();focusedNode=null;
     const containers=new Map(),maxDepth=rows.reduce((depth,row)=>Math.max(depth,row.depth),1);
@@ -446,23 +467,23 @@ module.exports=function mount(host){
       const indent=make('span','indent');if(r.depth)indent.classList.add('branch');indent.style.width=r.depth*indentStep+'px';row.appendChild(indent);
       if(r.group){
         const children=make('div','folder-children');containers.set(r.id,children);
-        const toggle=button('folder-toggle','','展开或折叠 '+r.name,()=>{
+        const toggle=iconAction('folder-toggle','展开或折叠 '+r.name,()=>{
           if(closed.has(r.id))closed.delete(r.id);else{
             closed.add(r.id);const start=anchor&&nodes.get(anchor.id);if(start&&start.r.parents.includes(r.id))anchor=null;
           }
           paintFolder();
         });
-        function paintFolder(){const open=!closed.has(r.id);show(children,open);toggle.textContent=open?'▾':'▸';toggle.setAttribute('aria-expanded',String(open));}
+        const arrow=icon('caret-open');toggle.appendChild(arrow);
+        function paintFolder(){const open=!closed.has(r.id);show(children,open);arrow.setAttribute('src','icons/caret-'+(open?'open':'closed')+'.png');toggle.setAttribute('aria-expanded',String(open));}
         paintFolder();row.appendChild(toggle);
       }
       if(r.group?groupScopes.has(r.id):!r.contextOnly)attachCheck(controls,slot);
       if(r.group){
         const value=localLabels[r.id]||'none',preset=colors.find(v=>v[0]===value);
-        row.appendChild(colorControl('swatch','修改「'+r.name+'」的色标（'+(preset?preset[1]:value)+'）',
-          preset?preset[2]:value,()=>openDialog('color',r)));
-      }
-      if(r.group)row.appendChild(make('span','kind','▱'));
-      else if(r.clipped){
+        const folder=colorControl('swatch folder-icon','修改「'+r.name+'」的色标（'+(preset?preset[1]:value)+'）',
+          preset?preset[2]:value,()=>openDialog('color',r));
+        folder.appendChild(icon('folder'));row.appendChild(folder);
+      }else if(r.clipped){
         const clip=make('span','clip-mark');clip.setAttribute('title','剪切蒙版');row.appendChild(clip);
       }
       if(editing&&editing.id===r.id){
@@ -475,9 +496,18 @@ module.exports=function mount(host){
         row.appendChild(name);
       }
       if(r.group){
+        const label=(r.locked?'解锁 ':'锁定 ')+r.name;
+        const lock=iconAction('lock',label,toggleLock);
+        lock.setAttribute('aria-pressed',String(!!r.locked));lock.appendChild(icon(r.locked?'lock-closed':'lock-open'));
+        function toggleLock(){
+          if(busy||lock.getAttribute('aria-disabled')==='true')return;
+          work(async()=>{
+            await host.setLock(doc.id,r.id,!r.fullyLocked);await refresh();
+            status(r.fullyLocked?'已解锁，可重新勾选。':'已锁定，组内图层已跳过。');
+          });
+        }
+        controls.lock=lock;lock.setAttribute('aria-disabled',String(!!(busy||r.inherited||(r.selfLocked&&!r.fullyLocked))));row.appendChild(lock);
         if(controls.box){controls.tally=make('span','scope-count');row.appendChild(controls.tally);paintGroup(r.id);}
-        const lock=button('lock','',(r.locked?'解锁 ':'锁定 ')+r.name,()=>work(async()=>{await host.setLock(doc.id,r.id,!r.fullyLocked);await refresh();status(r.fullyLocked?'已解锁，可重新勾选。':'已锁定，组内图层已跳过。');}));
-        controls.lock=lock;lock.setAttribute('aria-pressed',String(!!r.locked));lock.appendChild(make('span','shackle'));lock.appendChild(make('span','body-lock'));lock.disabled=busy||r.inherited||(r.selfLocked&&!r.fullyLocked);row.appendChild(lock);
       }
       const mark=r.inherited?'上级已锁定':r.locked?'已锁定':r.pending?'待核对':r.clipped?'剪切蒙版':'';
       if(r.inherited){
@@ -635,17 +665,20 @@ module.exports=function mount(host){
     ['grain','绿色','#71b478'],['blue','蓝色','#58a0e0'],['violet','紫色','#a38bd8'],['gray','灰色','#939699'],
     ['magenta','洋红','#d769ab'],['seafoam','海绿','#67bfac'],['indigo','靛蓝','#7974be'],['fuchsia','紫红','#c975d5']
   ];
-  function colorControl(cls,title,hex,onClick){
-    // UXP's native button can discard decorative children. Paint the hit target itself.
+  function iconAction(cls,title,onClick){
     const chip=make('div',cls);
     chip.setAttribute('role','button');chip.setAttribute('tabindex','0');
     chip.setAttribute('title',title);chip.setAttribute('aria-label',title);
-    chip.style.backgroundColor=hex;
-    if(hex==='transparent')chip.classList.add('no-color');
     chip.addEventListener('click',e=>{e.stopPropagation();onClick();});
     chip.addEventListener('keydown',e=>{
       if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();if(!e.repeat)onClick();}
     });
+    return chip;
+  }
+  function colorControl(cls,title,hex,onClick){
+    const chip=iconAction(cls,title,onClick);
+    chip.style.backgroundColor=hex;
+    if(hex==='transparent')chip.classList.add('no-color');
     return chip;
   }
   function markColor(chip,selected){

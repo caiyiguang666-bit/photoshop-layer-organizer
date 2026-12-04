@@ -78,6 +78,37 @@ async function oldMarquee(){
   await listener('subtractFrom',{_target:[{_ref:'channel',_property:'selection'}],to:{_obj:'rectangle',...frame}});
   await assert.rejects(host.selectionBounds(hostDoc,doc),/只读/);
 }
+async function styledPreview(){
+  const ink=rect(3,3,7,7),outer=rect(0,0,10,10);
+  const shape=row(3,'名牌',ink,{effectBounds:outer,hasEffects:true,effects:{
+    frameFX:{style:{_value:'outsetFrame'},size:{_value:2},color:{red:198,grain:142,blue:70}},
+    dropShadow:{distance:{_value:3},localLightingAngle:{_value:180},color:{red:20,green:12,blue:5}}
+  }});
+  const checked=[row(1,'色阶',ink,{kind:2,clipped:true}),row(2,'曲线',ink,{kind:2,clipped:true}),shape];
+  const document={id:10,width:100,height:100,historyStateID:27,frame:outer,rows:checked};
+  const calls=[],reader=focusReader({async getPixels(o){
+    calls.push(o.layerID);assert.equal(o.documentID,10);assert.deepEqual(o.sourceBounds,outer);
+    if(o.layerID===undefined)assert.equal(o.historyStateID,27);else assert.equal(o.layerID,3);
+    return {sourceBounds:outer,imageData:imageData(outer,(x,y)=>{
+      if(o.layerID===undefined)return x===0&&y===0?[0,0,0,0]:[202,147,71,255];
+      return x>=3&&x<7&&y>=3&&y<7?[65,41,23,255]:[0,0,0,0];
+    })};
+  }});
+  function pixel(pic,x,y){const k=y*(1+pic.width*4)+1+x*4;return [...pixelsFrom(pic).subarray(k,k+4)];}
+  const exact=await reader(document,checked,()=>true);
+  assert.deepEqual(calls,[undefined]);assert.equal(exact.note,undefined);
+  for(const r of checked)assert(exact.locations.has(r.id));
+  assert.deepEqual(pixel(exact,2,4),[202,147,71,255]);assert.deepEqual(pixel(exact,0,0),[0,0,0,0]);
+  calls.length=0;
+  const isolated=await reader({...document,rows:[...checked,row(9,'未勾选的背景',outer)]},checked,()=>true);
+  assert.deepEqual(calls,[3]);assert.match(isolated.note,/部分样式近似/);
+  assert.deepEqual(pixel(isolated,2,4),[198,142,70,255]);
+  assert.deepEqual(pixel(isolated,9,4),[20,12,5,255]);assert.deepEqual(pixel(isolated,0,0),[0,0,0,0]);
+  calls.length=0;
+  const mixed=await reader({...document,rows:[...checked,row(9,'局部遮挡',rect(2,3,3,5))]},checked,()=>true);
+  assert.deepEqual(calls,[undefined,3]);assert.deepEqual(pixel(mixed,2,4),pixel(isolated,2,4));
+  assert.deepEqual(pixel(mixed,8,5),pixel(exact,8,5));
+}
 async function checkedPreview(){
   const frame=rect(100,20,107,22);
   frame.alphaAt=(x)=>x<101?128:x<106?255:0;
@@ -119,7 +150,7 @@ async function checkedPreview(){
   assert.equal(await cancelled(doc,[red,blue,chest],()=>live),null);assert.equal(readCount,1);
 }
 (async()=>{
-  await checkedPreview();await oldMarquee();
+  await checkedPreview();await styledPreview();await oldMarquee();
   const hits=rules.readRows(doc);assert.deepEqual(hits.map(r=>r.id),[8,12]);
   const reads=[];
   const reader=focusReader({getPixels:async o=>{

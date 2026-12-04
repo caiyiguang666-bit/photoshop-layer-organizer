@@ -2,11 +2,11 @@ const assert=require('node:assert/strict');
 const actions=require('../LayerOrganizerUXP/actions.js');
 const grouping=require('../LayerOrganizerUXP/grouping.js');
 const rect=(left=0,right=35)=>({left,top:0,right,bottom:5});
-function fixture(major,fail=false){
+function fixture(major,fail=false,lockMode=''){
   const item=(id,name,kids,extra={})=>({id,name,kids,blend:kids?'passThrough':'normal',opacity:255,fill:255,box:rect(),...extra});
   let tree=[item(10,'角色效果',[item(350,'高光',null,{clip:true,box:rect(-12,35)}),item(351,'反光',null,{clip:true}),item(254,'主体',null)],
     {fx:{stroke:2},mask:true,opacity:200}),item(20,'装饰',[item(246,'星星',null),item(45,'云',null)]),item(30,'背景',null),item(31,'玩家名字',null),item(32,'进度条',null),item(33,'金币',null)];
-  let selected=[350],serial=1000,modal=false,ticket=null,history=1,mark=null,backup=null,region=rect(),checkpoint=null,commands=[];
+  let selected=lockMode?[350,246]:[350],serial=1000,modal=false,ticket=null,history=1,mark=null,backup=null,region=rect(),checkpoint=null,commands=[];
   const clone=x=>JSON.parse(JSON.stringify(x));
   function list(nodes,out=[]){for(const r of nodes){out.push(r);if(r.kids)list(r.kids,out);}return out;}
   const all=()=>list(tree),by=id=>all().find(r=>r.id===id);
@@ -48,7 +48,15 @@ function fixture(major,fail=false){
         }else if(c._obj==='newPlacedLayer'){r.kids=null;r.fx=undefined;r.mask=false;}
         else if(c._obj==='set'){
           if(t._ref==='channel'){if(c.to._obj==='rectangle')region=Object.fromEntries(['left','top','right','bottom'].map(k=>[k,c.to[k]._value]));else region=clone(mark);}
-          else{if(c.to.name)r.name=c.to.name;if(c.to.color)r.color=c.to.color._value;if(c.to.fillOpacity)r.fill=c.to.fillOpacity._value*2.55;if(c.to.layerLocking)r.locked=c.to.layerLocking.protectAll;}
+          else{if(c.to.name)r.name=c.to.name;if(c.to.color)r.color=c.to.color._value;if(c.to.fillOpacity)r.fill=c.to.fillOpacity._value*2.55;if(c.to.layerLocking){
+            if(lockMode)assert.deepEqual(selected,[r.id]);
+            if(lockMode==='reject')v={_obj:'error',message:'unsupported lock descriptor'};
+            else if(lockMode!=='legacy')r.locked=c.to.layerLocking.protectAll;
+            if(lockMode==='cascade')r.kids.forEach(k=>k.locked=true);
+          }}
+        }else if(c._obj==='applyLocking'){
+          assert.deepEqual(selected,[r.id]);r.locked=!!c.layerLocking.protectAll;
+          if(!r.locked)assert.equal(c.layerLocking.protectNone,true);
         }else if(c._obj==='hide'){ref(c.null[0]).hidden=true;}else if(c._obj==='delete'){
           if(t._ref==='channel')mark=null;else{const s=siblings(r.id);s.splice(s.indexOf(r),1);}
         }else if(c._obj==='make'){
@@ -106,7 +114,27 @@ async function copyFolder(major){
   assert(folder.kids[0].kids.every(r=>r.id!==246&&r.id!==45));
   assert.equal(JSON.stringify(m.tree().filter(r=>r.id!==folder.id)),original);
 }
+async function folderLock(major){
+  const m=fixture(major,false,major===22?'legacy':'active');
+  m.by(351).locked=true;
+  for(const on of [true,false]){
+    await m.api.setLock(77,10,on);
+    const state=await m.api.snapshot(m.doc),find=id=>state.rows.find(r=>r.id===id);
+    assert.equal(find(10).fullyLocked,on);assert.equal(find(350).inherited,on);
+    assert.equal(find(350).selfLocked,false);assert.equal(find(351).selfLocked,true);
+    assert.equal(find(246).locked,false);assert.deepEqual(state.selected,[350,246]);
+    assert(m.all().every(r=>!r.hidden));
+  }
+  assert.equal(m.commands.includes('applyLocking'),major===22);
+  const refused=fixture(major,false,'reject');await refused.api.setLock(77,10,true);
+  assert.equal(refused.by(10).locked,true);assert(refused.commands.includes('applyLocking'));
+  const cascade=fixture(major,false,'cascade');
+  await assert.rejects(cascade.api.setLock(77,10,true),/其他图层/);
+  const original=await cascade.api.snapshot(cascade.doc);
+  assert(!original.rows.some(r=>r.locked));assert.deepEqual(original.selected,[350,246]);
+}
 (async()=>{for(const major of [22,24]){
+  await folderLock(major);
   for(const ids of [[350,246],[350,254,246]])await run(major,ids,false);
   await run(major,[350,246],true);await protect(major,'loose');await protect(major,'whole');await copyFolder(major);
 }

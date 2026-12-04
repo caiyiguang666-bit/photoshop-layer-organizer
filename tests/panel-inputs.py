@@ -33,8 +33,15 @@ window.onlyPending=()=>{rows.forEach(r=>{if(!r.group&&r.id!==91)r.selfLocked=tru
 const host={current:async()=>active,marqueeStamp:async()=>active.marqueeStamp,readFrame:async()=>({...active}),activeLayerID:async()=>1,onMarqueeChange(fn){window.notify=fn;},
   focusResource:async(source,items)=>{window.previews++;window.previewIDs=items.map(r=>r.id);
     if(window.delayPreview){window.delayPreview=false;await new Promise(r=>window.resumePreview=r);}
-    return {width:100,height:60,note:items.map(r=>r.id).join(','),locations:new Map(items.map(r=>[r.id,{left:0,top:0,right:40,bottom:30}])),
+    return {width:100,height:60,sourceBounds:{left:10,top:10,right:110,bottom:70},note:items.map(r=>r.id).join(','),locations:new Map(items.map(r=>[r.id,{left:0,top:0,right:40,bottom:30}])),
       src:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jfXcAAAAASUVORK5CYII='};},
+  setLock:async(id,key,on)=>{
+    const group=rows.find(r=>r.id===key);group.selfLocked=group.fullyLocked=on;
+    for(const r of rows){
+      r.inherited=r.parents.some(k=>rows.find(a=>a.id===k).selfLocked);
+      r.locked=r.inherited||r.selfLocked;
+    }
+  },
   group:async(id,ids,name)=>{
     if(window.staleGroup){const e=Error('图层清单已变化');e.code='STALE_SCOPE';throw e;}
     window.groupIDs=ids;return {id:1000,name};},
@@ -66,6 +73,16 @@ with sync_playwright() as pw:
             assert page.locator('#rows .is-checked').count()==len(target)
         # A five-resource group includes a collapsed subfolder, a locked layer,
         # an empty folder and an off-frame sibling. Only the five confirmed hits count.
+        lock=page.locator('#row-2 .layer-name + .lock')
+        assert page.locator('#row-2 .folder-icon img').evaluate('e=>e.complete&&e.naturalWidth>0')
+        assert lock.locator('img').get_attribute('src').endswith('lock-open.png')
+        lock.click();page.wait_for_function("document.querySelector('#row-2 .lock').getAttribute('aria-pressed')==='true'")
+        assert lock.locator('img').get_attribute('src').endswith('lock-closed.png')
+        assert page.locator('#row-3 input').is_disabled() and not page.locator('#row-3 input').is_checked()
+        assert page.locator('#row-1 input').is_checked() and '已锁定' in page.locator('#row-2').inner_text()
+        lock.press('Enter');page.wait_for_function("document.querySelector('#row-2 .lock').getAttribute('aria-pressed')==='false'")
+        assert page.locator('#row-3 input').is_enabled() and page.locator('#row-4 input').is_disabled()
+        check(2)
         page.locator('#all-label').click();expect([])
         check(70);check(3);click(1,'Shift');check(84,'Shift')
         group_ids=[3,5,82,83,84]
@@ -179,9 +196,15 @@ with sync_playwright() as pw:
         page.locator('#scroll').evaluate('e=>e.scrollTop=0');page.locator('#rows').locator('.layer-row').first.hover()
         page.mouse.wheel(0,200);page.wait_for_timeout(100);assert scroll()>0
         check(1);page.wait_for_function("document.querySelector('#preview-state').textContent==='1'")
+        stage.hover();page.mouse.wheel(0,-120);page.wait_for_timeout(100)
+        previous=image.bounding_box();old_src=image.get_attribute('src')
+        rows_top=page.locator('#scroll').bounding_box()['y']
         page.evaluate('window.delayPreview=true');check(3)
         page.wait_for_function('!!window.resumePreview')
+        assert image.is_visible() and image.get_attribute('src')==old_src and image.bounding_box()==previous
+        assert page.locator('#empty-preview').is_hidden() and page.locator('#scroll').bounding_box()['y']==rows_top
         check(5);page.wait_for_function("document.querySelector('#preview-state').textContent==='1,3,5'")
+        assert image.bounding_box()==previous and page.locator('#scroll').bounding_box()['y']==rows_top
         page.evaluate('window.resumePreview()')
         assert page.locator('#preview-state').inner_text()=='1,3,5'
         click(3);check(3);check(3)
