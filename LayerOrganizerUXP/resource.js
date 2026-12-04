@@ -1,6 +1,6 @@
 // Render checked resources on a transparent temporary copy, including on Photoshop 22.x.
 // All visibility, clipping, sizing and file operations target a uniquely named temporary copy.
-const {area, intersection, parentOf} = require('./model.js');
+const {area, intersection, parentOf, surfaces, combine} = require('./model.js');
 
 function pngPicture(buffer) {
   const bytes=new Uint8Array(buffer), view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
@@ -36,6 +36,7 @@ function isolationPlan(snapshot,request){
     }
   }
   const layerBounds=r=>area(r.effectBounds)?r.effectBounds:r.bounds;
+  const visibleParts=surfaces(snapshot);
   let bounds=null;
   for(const r of snapshot.rows){
     const explicit=ids.has(r.id),inherited=wholeGroups.has(parentOf(r))&&r.ownVisible&&!listed.has(r.id);
@@ -54,8 +55,7 @@ function isolationPlan(snapshot,request){
       b=area(b)?intersection(b,layerBounds(base)):layerBounds(base);
       if(!area(b))break;
     }
-    if(area(b))bounds=bounds?{left:Math.min(bounds.left,b.left),top:Math.min(bounds.top,b.top),
-      right:Math.max(bounds.right,b.right),bottom:Math.max(bounds.bottom,b.bottom)}:b;
+    for(const part of visibleParts(r,b))bounds=combine(bounds,part);
   }
   const clips=snapshot.rows.filter(r=>keep.has(r.id)&&r.clipped&&!keep.has(bases.get(r.id).id))
     .map(member=>({member,base:bases.get(member.id)})).sort((a,b)=>b.member.depth-a.member.depth);
@@ -186,3 +186,4 @@ module.exports = function createResourceRenderer(ps,storage,actions){
 };
 
 module.exports.isolationPlan=isolationPlan;
+module.exports.pngPicture=pngPicture;

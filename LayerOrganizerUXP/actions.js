@@ -77,7 +77,7 @@ function createActionHost(ps, helpers, apiVersion) {
       const visible = d.visible === true && !parent.hidden;
       const locked = selfLocked || parent.locked;
       const record = {id:d.layerID,name:d.name,path:path.join(' / '),parents:parent.parents,depth:stack.length-1,
-        artboard:!!(d.artboardEnabled||d.artboard),group:folder,selfLocked,fullyLocked:locks.protectAll === true,inherited:parent.locked,locked,visible,ownVisible:d.visible===true,
+        artboardBounds:bounds(d.artboard && d.artboard.artboardRect),artboard:!!(d.artboardEnabled||d.artboard),group:folder,selfLocked,fullyLocked:locks.protectAll === true,inherited:parent.locked,locked,visible,ownVisible:d.visible===true,
         kind:d.layerKind, hasEffects:!!d.layerEffects, hasMask:!!(d.hasUserMask||d.hasVectorMask||d.hasFilterMask),
         opacity:d.opacity,fillOpacity:d.fillOpacity,blend:d.mode && d.mode._value,
         clipped,background:!!d.background,bounds:bounds(d.boundsNoEffects || d.bounds),effectBounds:bounds(d.bounds),
@@ -102,7 +102,7 @@ function createActionHost(ps, helpers, apiVersion) {
   async function edit(id, name, build) {
     async function run(ctx) {
       const doc = await checkDoc(id), before = await snapshot(doc);
-      const plan = await build(before,doc);
+      const plan = await build(before,doc,ctx);
       if (!plan.apply && !plan.commands.length) return plan.result;
       let ticket, prior, attempted = false;
       if (ctx) ticket = await ctx.hostControl.suspendHistory({documentID:id,name});
@@ -130,7 +130,7 @@ function createActionHost(ps, helpers, apiVersion) {
     }
     return runCommand(name,run);
   }
-  async function selectionBounds(doc) {
+  async function selectionDescriptor(doc) {
     const active = await checkDoc(doc.id);
     if (modern) {
       try {
@@ -138,7 +138,7 @@ function createActionHost(ps, helpers, apiVersion) {
           const native = active.selection.bounds;
           if (native === null) return null;
           const result = bounds(native);
-          if (result) return result;
+          if (result && typeof active.selection.solid==='boolean') return {box:result,solid:active.selection.solid};
         }
       } catch (_) { /* Earlier Photoshop versions only expose the Action Manager property. */ }
     }
@@ -154,13 +154,33 @@ function createActionHost(ps, helpers, apiVersion) {
         }
         if (result.selection === null) return null;
         const box = bounds(result.selection) || bounds(result.bounds) || bounds(result);
-        if (box) return box;
+        if (box) return {box,solid:result.selection && result.selection.solid===true};
         if (result.selection === undefined && !Object.keys(result).length) return null;
         throw new Error('Photoshop 返回的选区边界格式无法识别。');
       } catch (error) { lastError=error; }
     }
     if (unavailable===2) return null;
     throw lastError || new Error('无法读取选区。');
+  }
+  async function selectionBounds(doc,snap,ctx) {
+    const desc=await selectionDescriptor(doc);
+    if(!desc || desc.solid)return desc && desc.box;
+    const snapshotData=snap || await snapshot(doc);
+    const measure=require('./selection.js');
+    const request=measure.regions(snapshotData,desc.box);
+    if(!request.length)return Object.assign({},desc.box,{weights:new Map(),maskKey:'empty'});
+    let imaging;
+    try{imaging=ps.imaging;}catch(_){}
+    let weights;
+    if(imaging && typeof imaging.getSelection==='function'){
+      try{weights=await measure.pixels(imaging,doc.id,request);}catch(_){/* Try the native alpha channel. */}
+    }
+    if(!weights){
+      const legacy=scope=>measure.histograms(doc.id,request,scope,play,checkDoc);
+      weights=ctx!==undefined ? await legacy(ctx) : await runCommand('读取选区蒙版',legacy);
+    }
+    await checkDoc(doc.id);
+    return measure.frame(desc.box,weights);
   }
   async function selectAllIds(docId, ids) {
     // Start a fresh selection once. Every later batch appends to that selection.
@@ -171,8 +191,8 @@ function createActionHost(ps, helpers, apiVersion) {
     }
   }
 
-  async function validateScope(doc, snapshot, requested, shownFrame, manualPending) {
-    snapshot.frame = await selectionBounds(doc);
+  async function validateScope(doc, snapshot, requested, shownFrame, manualPending, ctx) {
+    snapshot.frame = await selectionBounds(doc,snapshot,ctx);
     if (!rules.sameFrame(snapshot.frame,shownFrame))
       throw new Error('画布选区已变化，请再次点击「读取画布框选」。');
     const approved = new Set(manualPending);
@@ -182,10 +202,10 @@ function createActionHost(ps, helpers, apiVersion) {
       throw new Error('图层清单已变化，请重新读取。');
   }
   async function pick(id, ids, shownFrame, manualPending) {
-    async function run() {
+    async function run(ctx) {
       const doc = await checkDoc(id);
       const before = await snapshot(doc);
-      await validateScope(doc,before,ids,shownFrame,manualPending);
+      await validateScope(doc,before,ids,shownFrame,manualPending,ctx);
       try {
         await selectAllIds(id, ids);
         const [result] = await play([{_obj:'get',_target:[{_property:'targetLayersIDs'},docRef(id)]}]);
@@ -204,10 +224,10 @@ function createActionHost(ps, helpers, apiVersion) {
   }
   function setName(id,name,docId) { return {_obj:'set',_target:[layerRef(id),docRef(docId)],to:{_obj:'layer',name}}; }
   function rename(id,rows,unique,frame,approvedPending) {
-    return edit(id,unique?'批量重命名图层':'修改图层名称',async (before,doc)=>{
+    return edit(id,unique?'批量重命名图层':'修改图层名称',async (before,doc,ctx)=>{
       const ids=rows.map(r=>r.id);
       // An inline edit is allowed on a pending clipping layer even when its checkbox is off.
-      await validateScope(doc,before,ids,frame,unique?approvedPending:ids);
+      await validateScope(doc,before,ids,frame,unique?approvedPending:ids,ctx);
       const index=new Map(before.rows.map(r=>[r.id,r]));
       if (new Set(ids).size!==ids.length || rows.some(r=>{
         const live=index.get(r.id);return !live || !selectable(live) || live.name!==r.name;
@@ -242,8 +262,8 @@ function createActionHost(ps, helpers, apiVersion) {
     });
   }
   function deleteEmpty(id,rows,shownFrame) {
-    return edit(id,'删除勾选的空白图层', async (before,doc) => {
-      before.frame=await selectionBounds(doc);
+    return edit(id,'删除勾选的空白图层', async (before,doc,ctx) => {
+      before.frame=await selectionBounds(doc,before,ctx);
       if (!rules.sameFrame(before.frame,shownFrame)) throw new Error('画布选区已变化，请重新读取。');
       const live=new Map(rules.relatedEmpties(before,rules.readRows(before)).map(r=>[r.id,r]));
       for (const row of rows) {
@@ -262,10 +282,10 @@ function createActionHost(ps, helpers, apiVersion) {
     });
   }
   async function group(id, requested, title, locked, context) {
-    return edit(id,'整理图层',async (before,doc)=>{
+    return edit(id,'整理图层',async (before,doc,ctx)=>{
       const name=title.trim();
       if (!name || /[\u0000-\u001f\u007f]/.test(name)) throw new Error('请输入有效组名。');
-      await validateScope(doc,before,requested,context.frame,context.manualPending);
+      await validateScope(doc,before,requested,context.frame,context.manualPending,ctx);
       const plan=rules.groupPlan(before,new Set(requested),context.includeRelated);
       const shape=p=>JSON.stringify([p.ids,p.paths,p.parent,p.anchor,p.affected,p.missing]);
       if(plan.reason)throw new Error(plan.reason);

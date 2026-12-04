@@ -41,12 +41,12 @@ async function checkSelectionHost(){
   const ps={app:{activeDocument:doc,documents:[doc]},core:{},action:{async batchPlay([cmd]){
     calls++;
     if(cmd._target[1]._id||!selection)return [{_obj:'error',result:-25920,message:'unavailable'}];
-    return [{selection:Object.fromEntries(Object.entries(selection).map(([key,value])=>[key,{_unit:'pixelsUnit',_value:value}]))}];
+    return [{selection:{...Object.fromEntries(Object.entries(selection).map(([key,value])=>[key,{_unit:'pixelsUnit',_value:value}])),solid:true}}];
   }}};
   const host=create(ps,{},2);
   assert.deepEqual(await host.selectionBounds(doc),area);assert.equal(calls,2);
   selection=null;assert.equal(await host.selectionBounds(doc),null);
-  doc.selection={bounds:area};const previous=calls;
+  doc.selection={bounds:area,solid:true};const previous=calls;
   assert.deepEqual(await host.selectionBounds(doc),area);assert.equal(calls,previous);
 }
 async function checkUxp(major) {
@@ -74,7 +74,7 @@ async function checkUxp(major) {
         if(c._obj==='select') {
           selected=c.selectionModifier ? selected.concat(first._id) : [first._id];return {};
         }
-        const props={documentID:doc.id,hasBackgroundLayer:true,selection:region,targetLayersIDs:selected.map(_id=>({_id}))};
+        const props={documentID:doc.id,hasBackgroundLayer:true,selection:{...region,solid:true},targetLayersIDs:selected.map(_id=>({_id}))};
         assert.ok(first._property in props);return {[first._property]:props[first._property]};
       });
     }}};

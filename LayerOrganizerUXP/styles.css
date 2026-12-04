@@ -58,3 +58,5 @@ input[type=text]{height:29px;color:#f1f4f2;background:#1b1d1f;border:1px solid #
 #dialog-info,#dialog-body label{color:#e2e7e6}#dialog-info.dialog-error{color:#ffb8a3}#dialog .actions button{min-height:36px}
 
 .group-summary{font-size:12px;line-height:1.5;color:#d1d9d5;margin-top:7px}#dialog-body .review-line span{white-space:normal}
+
+#update-preview{height:24px;padding:0 5px;margin-right:5px}.preview-bar b{white-space:nowrap}.preview-bar #preview-state{font-size:10px;color:#c9c0a2;margin-right:3px}.narrow .preview-bar #zoom{display:none}

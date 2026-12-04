@@ -29,9 +29,11 @@ function createPhotoshopHost(photoshop) {
     const result=tail.then(operation);
     tail=result.catch(()=>{});return result;
   }
+  const quick=require('./quick-preview.js')(imaging);
   const host={};
   for(const name of Object.keys(actions))host[name]=(...args)=>enqueue(()=>actions[name](...args));
   delete host.runCommand;
+  host.quickResource=quick?(doc,request,wanted)=>enqueue(()=>wanted()?quick(doc,request,wanted):null):null;
   host.resource=(doc,request,wanted)=>{
     const ticket=++latest;
     const current=()=>ticket===latest&&wanted();

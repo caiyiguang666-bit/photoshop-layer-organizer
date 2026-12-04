@@ -44,7 +44,7 @@ async function check(major,includeRelated) {
       const t=c._target[0],id=t._id||selection[0];
       if(c._obj==='get'){
         if(t._ref==='historyState')return {ID:1};
-        return {[t._property]:{layerID:selection[0],hasBackgroundLayer:false,targetLayersIDs:selection.map(_id=>({_id})),selection:box,documentID:1}[t._property]};
+        return {[t._property]:{layerID:selection[0],hasBackgroundLayer:false,targetLayersIDs:selection.map(_id=>({_id})),selection:{...box,solid:true},documentID:1}[t._property]};
       }
       assert.equal(modal,major>=23);
       if(c._obj==='select')selection=c.selectionModifier?selection.concat(id):[id];
