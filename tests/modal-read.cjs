@@ -25,7 +25,7 @@ async function check(api){
   const ps={app:{documents:[source],activeDocument:source},
     core:{async executeAsModal(f){
       assert.equal(api,2);assert(!activeScope,'nested modal scope');activeScope=true;scopes++;
-      try{return await f({isCancelled:false});}finally{activeScope=false;}
+      try{await f({isCancelled:false});}finally{activeScope=false;}
     }},
     imaging:{async getSelection(o){mustBeScoped();selectionReads++;return pixels(o.sourceBounds||area,1);},
       async getPixels(o){mustBeScoped();assert.equal(o.layerID,1);assert.equal(o.documentID,91);pixelReads++;return pixels(o.sourceBounds,4);},

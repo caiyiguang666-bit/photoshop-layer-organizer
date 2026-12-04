@@ -3,11 +3,15 @@ function createActionHost(ps, helpers, apiVersion) {
   const { app, action, core } = ps;
   if (apiVersion !== 1 && apiVersion !== 2) throw new Error('安装包的 Photoshop API 配置无效。');
   const modern = apiVersion === 2;
-  function runCommand(name, operation) {
+  async function runCommand(name, operation) {
     if (!modern) return operation(null);
     if (!core || typeof core.executeAsModal !== 'function')
       throw new Error('当前 Photoshop 无法进入命令执行模式，请检查安装包与版本是否匹配。');
-    return core.executeAsModal(async context => await operation(context), {commandName:name});
+    // Adobe specifies Promise<void> for executeAsModal. Carry the operation's
+    // data out of its callback explicitly, including on hosts which return void.
+    let result;
+    await core.executeAsModal(async context => { result=await operation(context); }, {commandName:name});
+    return result;
   }
   const ordinal = { _enum: 'ordinal', _value: 'targetEnum' };
   const docRef = id => ({ _ref: 'document', _id: id });
