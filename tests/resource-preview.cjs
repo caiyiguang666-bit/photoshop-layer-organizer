@@ -78,8 +78,44 @@ async function oldMarquee(){
   await listener('subtractFrom',{_target:[{_ref:'channel',_property:'selection'}],to:{_obj:'rectangle',...frame}});
   await assert.rejects(host.selectionBounds(hostDoc,doc),/只读/);
 }
+async function checkedPreview(){
+  const frame=rect(100,20,107,22);
+  frame.alphaAt=(x)=>x<101?128:x<106?255:0;
+  const folder=row(9,'父组',frame,{group:true});
+  const red=row(10,'标志',rect(100,20,103,22),{parents:[9]});
+  const blue=row(11,'文字',rect(101,20,105,22),{parents:[9]});
+  const chest=row(12,'宝箱',rect(105,20,107,22),{parents:[9]});
+  const locked=row(13,'锁定',frame,{selfLocked:true,locked:true,parents:[9]});
+  const rows=[folder,red,blue,chest,locked];
+  const doc={id:4,width:108,height:24,rows,frame};
+  const calls=[];
+  const reader=focusReader({async getPixels(o){
+    calls.push(o.layerID);assert([10,11,12].includes(o.layerID));
+    if(o.layerID===12&&doc.fail)throw Error('unavailable');
+    const b=o.sourceBounds;
+    return {sourceBounds:b,imageData:imageData(b,()=>o.layerID===10?[255,0,0,128]:o.layerID===11?[0,0,255,255]:[0,255,0,255])};
+  }});
+  const read=(subject,source=doc)=>reader(source,subject,()=>true);
+  const whole=await read([chest,red,folder,blue]);
+  const color=(pic,x)=>Array.from(pixelsFrom(pic).subarray(1+x*4,5+x*4));
+  assert.deepEqual(color(whole,0),[255,0,0,64]);
+  assert.deepEqual(color(whole,1),[128,0,127,255]);
+  assert.deepEqual(color(whole,5),[0,255,0,255]);
+  assert.deepEqual(color(whole,6),[0,0,0,0]);
+  const fewer=await read([folder,red,chest]);assert.deepEqual(color(fewer,3),[0,0,0,0]);
+  assert.deepEqual(calls,[12,11,10],'a checked parent must not restore an unchecked child or a locked sibling');
+  assert.equal((await read([red,chest,blue])).src,whole.src);
+  assert.equal(await read([]),null);
+  const feathered=await read([red,blue],{...doc,frame:{...frame,alphaAt:()=>128}});
+  assert.deepEqual(color(feathered,1),[128,0,127,128],'marquee alpha is applied to the final stack');
+  doc.fail=true;const partial=await read([chest,red,blue],{...doc});
+  assert.equal(partial.note,'1 层无法预览');assert.equal(partial.detail,'宝箱');assert.deepEqual(color(partial,1),[128,0,127,255]);
+  let live=true,readCount=0;
+  const cancelled=focusReader({async getPixels(o){readCount++;live=false;return {sourceBounds:o.sourceBounds,imageData:imageData(o.sourceBounds,()=>[1,1,1,255])};}});
+  assert.equal(await cancelled(doc,[red,blue,chest],()=>live),null);assert.equal(readCount,1);
+}
 (async()=>{
-  await oldMarquee();
+  await checkedPreview();await oldMarquee();
   const hits=rules.readRows(doc);assert.deepEqual(hits.map(r=>r.id),[8,12]);
   const reads=[];
   const reader=focusReader({getPixels:async o=>{

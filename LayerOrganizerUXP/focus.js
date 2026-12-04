@@ -1,5 +1,5 @@
 // Preview is a read-only capability. This module has no Photoshop actions, filesystem or document handles.
-const {area,intersection,surfaces,combine}=require('./model.js');
+const {area,intersection,surfaces,combine,parentOf,readRows}=require('./model.js');
 const encodePNG=require('./quick-preview.js');
 const limit=320;
 
@@ -50,76 +50,153 @@ async function tileFrom(imaging,documentID,layerID,box,mask){
   }finally{im.dispose();}
 }
 
-module.exports=function focusReader(imaging){
-  return async function read(source,row,wanted){
-    if(!wanted()||!source.frame||!row||row.contextOnly||row.empty||row.artboard)return null;
-    if(!imaging||typeof imaging.getPixels!=='function')throw Error('此版本未提供只读图层预览。');
-    const byId=new Map(source.rows.map(r=>[r.id,r])),focus=byId.get(row.id);
-    if(!focus)throw Error('图层已变化，请重新读取。');
-    const chain=[focus,...focus.parents.map(k=>byId.get(k))];
-    if(chain.some(r=>!r))throw Error('父图层已变化。');
-    const clipping=[];
-    let pixelsBox=focus.effectBounds&&area(focus.effectBounds)?focus.effectBounds:focus.bounds;
-    for(const r of chain){
-      if(!r.clipped)continue;
-      const parent=r.parents.length?r.parents[r.parents.length-1]:null;
-      const container=source.containers.find(c=>c.parent===parent);
-      const index=container?container.layers.findIndex(item=>item.id===r.id):-1;
-      const base=index>=0&&container.layers.slice(index+1).find(item=>!item.clipped);
-      if(!base)throw Error('无法核对剪切基底。');
-      clipping.push(base);
-      const b=area(base.effectBounds)?base.effectBounds:base.bounds;
-      pixelsBox=area(pixelsBox)?intersection(pixelsBox,b):b;
-      if(!area(pixelsBox))return null;
+// Cache only pixels from this particular read of the document and marquee.
+function tileCache(imaging,source){
+  const tiles=new Map(),budget=12*1024*1024;
+  let used=0;
+  return async function get(id,box,kind){
+    const key=[id,kind||'rgb',box.left,box.top,box.right,box.bottom].join(',');
+    if(tiles.has(key)){
+      const value=tiles.get(key);tiles.delete(key);tiles.set(key,value);return value;
     }
-    const local=intersection(source.frame,intersection(row.effective||pixelsBox,pixelsBox));
-    if(!local)return null;
-    const parts=surfaces(source)(focus,local),box=parts.reduce(combine,null);
-    if(!area(box))return null;
-    const color=await tileFrom(imaging,source.id,focus.id,box);
-    if(!color||!wanted())return null;
-    const masks=[];
-    for(const r of clipping){
-      if(!wanted())return null;
-      const base=await tileFrom(imaging,source.id,r.id,box);
-      if(!base)return null;
-      masks.push(base);
-    }
-    for(const r of new Set([...chain,...clipping])){
-      for(const [enabled,kind] of [[r.userMask&&r.userMaskEnabled!==false,'user'],[r.vectorMask&&r.vectorMaskEnabled!==false,'vector']]){
-        if(!enabled)continue;
-        if(!wanted())return null;
-        if(typeof imaging.getLayerMask!=='function')throw Error('此版本无法只读取得图层蒙版。');
-        const mask=await tileFrom(imaging,source.id,r.id,box,kind);
-        if(!mask)return null;
-        masks.push(mask);
+    const tile=await tileFrom(imaging,source.id,id,box,kind);
+    if(tile&&tile.data.byteLength<=budget){
+      while(used+tile.data.byteLength>budget){
+        const first=tiles.keys().next().value;used-=tiles.get(first).data.byteLength;tiles.delete(first);
       }
+      tiles.set(key,tile);used+=tile.data.byteLength;
+    }
+    return tile;
+  };
+}
+function indexSource(source,imaging){
+  const byId=new Map(),bases=new Map(),lastBase=new Map();
+  for(let i=source.rows.length-1;i>=0;i--){
+    const r=source.rows[i],parent=parentOf(r);
+    byId.set(r.id,r);
+    if(r.clipped)bases.set(r.id,lastBase.get(parent));else lastBase.set(parent,r);
+  }
+  return {byId,bases,parts:surfaces(source),get:tileCache(imaging,source)};
+}
+function geometry(source,index,row){
+  const focus=index.byId.get(row.id);
+  if(!focus)throw Error('图层已变化，请重新读取。');
+  const chain=[focus,...focus.parents.map(id=>index.byId.get(id))],clipping=[];
+  if(chain.some(r=>!r))throw Error('父图层已变化。');
+  const bounds=r=>area(r.effectBounds)?r.effectBounds:r.bounds;
+  let pixelsBox=bounds(focus);
+  for(const r of chain){
+    if(!r.clipped)continue;
+    const base=index.bases.get(r.id);
+    if(!base)throw Error('无法核对剪切基底。');
+    clipping.push(base);
+    pixelsBox=area(pixelsBox)?intersection(pixelsBox,bounds(base)):bounds(base);
+    if(!area(pixelsBox))return null;
+  }
+  const local=intersection(source.frame,intersection(row.effective||pixelsBox,pixelsBox));
+  const parts=index.parts(focus,local),box=parts.reduce(combine,null);
+  return area(box)?{focus,chain,clipping,parts,box}:null;
+}
+async function channels(plan,get,wanted){
+  const {focus,chain,clipping,box}=plan,masks=[];
+  const color=await get(focus.id,box);
+  if(!color||!wanted())return null;
+  for(const base of clipping){
+    const tile=await get(base.id,box);
+    if(!tile||!wanted())return null;
+    masks.push(tile);
+  }
+  for(const r of new Set([...chain,...clipping])){
+    for(const [enabled,kind] of [[r.userMask&&r.userMaskEnabled!==false,'user'],[r.vectorMask&&r.vectorMaskEnabled!==false,'vector']]){
+      if(!enabled)continue;
+      const mask=await get(r.id,box,kind);
+      if(!mask||!wanted())return null;
+      masks.push(mask);
+    }
+  }
+  return {color,masks};
+}
+function paint(plan,tiles,canvas){
+  const {rgba,width,height,box,stepX,stepY}=canvas,{color,masks}=tiles,b=plan.box;
+  const x0=Math.max(0,Math.floor((b.left-box.left)/stepX)),x1=Math.min(width,Math.ceil((b.right-box.left)/stepX));
+  const y0=Math.max(0,Math.floor((b.top-box.top)/stepY)),y1=Math.min(height,Math.ceil((b.bottom-box.top)/stepY));
+  for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
+    const dx=box.left+(x+.5)*stepX,dy=box.top+(y+.5)*stepY;
+    if(!plan.parts.some(p=>dx>=p.left&&dx<p.right&&dy>=p.top&&dy<p.bottom))continue;
+    const s=at(color,dx,dy);if(s<0)continue;
+    let a=color.components===4?color.data[s+3]:255;
+    for(const mask of masks){
+      const j=at(mask,dx,dy);if(j<0){a=0;break;}
+      if(mask.components!==3)a*=mask.data[j+mask.components-1]/255;
+    }
+    if(!a)continue;
+    const dst=(y*width+x)*4,under=rgba[dst+3]*(1-a/255),out=a+under;
+    for(let c=0;c<3;c++)rgba[dst+c]=Math.round((color.data[s+c]*a+rgba[dst+c]*under)/out);
+    rgba[dst+3]=Math.round(out);
+  }
+}
+// A listed child has its own checkbox. A selected folder may supply implicit
+// contents only when no descendant has its own eligible row in the list.
+function leaves(source,index,selected){
+  const picked=new Map(selected.filter(r=>!r.disabled&&!r.contextOnly).map(r=>[r.id,r]));
+  const groups=new Set([...picked.values()].filter(r=>r.group).map(r=>r.id));
+  if(groups.size){
+    if(!index.listedParents){
+      index.listedParents=new Set();
+      for(const r of readRows(source))if(!r.contextOnly)for(const id of r.parents)index.listedParents.add(id);
+    }
+    for(const id of index.listedParents)groups.delete(id);
+  }
+  return source.rows.filter(r=>!r.group&&!r.artboard&&!r.empty&&!r.inherited&&!r.selfLocked&&
+    (picked.has(r.id)||(r.visible&&!r.locked&&r.parents.some(id=>groups.has(id))))).map(r=>picked.get(r.id)||r);
+}
+module.exports=function focusReader(imaging){
+  let prior,index;
+  return async function read(source,subject,wanted){
+    if(!wanted()||!source.frame||!subject)return null;
+    if(!imaging||typeof imaging.getPixels!=='function')throw Error('此版本未提供只读图层预览。');
+    if(prior!==source){index=indexSource(source,imaging);prior=source;}
+    const current=index,multi=Array.isArray(subject);
+    const rows=multi?leaves(source,current,subject):[subject];
+    const plans=[],failed=[];let box=null,approximate=false;
+    for(const r of rows){
+      if(r.contextOnly||r.empty||r.artboard)continue;
+      try{
+        if(multi&&r.kind===2){failed.push(r.name);continue;}
+        const p=geometry(source,current,r);if(!p)continue;
+        plans.push(p);box=combine(box,p.box);
+      }catch(e){if(!multi)throw e;failed.push(r.name);}
+    }
+    if(!box){if(failed.length)throw Error('无法读取：'+failed.join('、'));return null;}
+    const spanX=box.right-box.left,spanY=box.bottom-box.top,scale=Math.min(1,limit/Math.max(spanX,spanY));
+    const width=Math.max(1,Math.ceil(spanX*scale)),height=Math.max(1,Math.ceil(spanY*scale));
+    const rgba=new Uint8Array(width*height*4),stepX=spanX/width,stepY=spanY/height;
+    const canvas={rgba,width,height,box,stepX,stepY};
+    for(let i=plans.length-1;i>=0;i--){
+      if(!wanted())return null;
+      const plan=plans[i];
+      try{
+        const tiles=await channels(plan,current.get,wanted);
+        if(!wanted())return null;
+        if(!tiles){failed.push(plan.focus.name);continue;}
+        paint(plan,tiles,canvas);
+        approximate=approximate||[...plan.chain,...plan.clipping].some(r=>r.hasEffects||r.filterMask||
+          (r.opacity!==undefined&&r.opacity!==255)||(r.fillOpacity!==undefined&&r.fillOpacity!==255)||
+          !['normal','passThrough',undefined].includes(r.blend));
+      }catch(e){if(!multi)throw e;failed.push(plan.focus.name);}
+      if(i&&i%16===0)await new Promise(resolve=>setTimeout(resolve,0));
+    }
+    let filled=false;
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+      const i=(y*width+x)*4;
+      if(source.frame.alphaAt&&rgba[i+3])rgba[i+3]=Math.round(rgba[i+3]*source.frame.alphaAt(box.left+(x+.5)*stepX,box.top+(y+.5)*stepY)/255);
+      if(rgba[i+3])filled=true;else rgba[i]=rgba[i+1]=rgba[i+2]=0;
     }
     if(!wanted())return null;
-    const width=box.right-box.left,height=box.bottom-box.top,scale=Math.min(1,limit/Math.max(width,height));
-    const w=Math.max(1,Math.ceil(width*scale)),h=Math.max(1,Math.ceil(height*scale));
-    const rgba=new Uint8Array(w*h*4);
-    let filled=false;
-    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-      const dx=box.left+(x+.5)*width/w,dy=box.top+(y+.5)*height/h;
-      if(parts.length>1&&!parts.some(b=>dx>=b.left&&dx<b.right&&dy>=b.top&&dy<b.bottom))continue;
-      const s=at(color,dx,dy);if(s<0)continue;
-      let alpha=color.components===4?color.data[s+3]:255;
-      if(source.frame.alphaAt)alpha*=source.frame.alphaAt(dx,dy)/255;
-      for(const mask of masks){
-        const j=at(mask,dx,dy);
-        if(j<0){alpha=0;break;}
-        if(mask.components!==3)alpha*=mask.data[j+mask.components-1]/255;
-      }
-      const i=(y*w+x)*4;
-      rgba[i+3]=Math.round(alpha);if(!rgba[i+3])continue;
-      filled=true;rgba[i]=color.data[s];rgba[i+1]=color.data[s+1];rgba[i+2]=color.data[s+2];
-    }
-    if(!filled||!wanted())return null;
-    const result=encodePNG(rgba,w,h);
-    if([...chain,...clipping].some(r=>r.hasEffects||r.filterMask||(r.opacity!==undefined&&r.opacity!==255)||
-      (r.fillOpacity!==undefined&&r.fillOpacity!==255)||!['normal','passThrough',undefined].includes(r.blend)))
-      result.note='图层像素 · 样式以画布为准';
+    if(!filled){if(failed.length)throw Error('无法读取：'+failed.join('、'));return null;}
+    const result=encodePNG(rgba,width,height);
+    if(failed.length){result.note=failed.length+' 层无法预览';result.detail=failed.join('、');}
+    else if(approximate)result.note='样式以画布为准';
     return result;
   };
 };

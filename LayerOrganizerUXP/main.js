@@ -23,13 +23,13 @@ function createPhotoshopHost(photoshop) {
       return actions.runCommand('核对画布选区',()=>actions.marqueeStamp(doc));
     }
   });
-  host.focusResource=(doc,row,wanted)=>enqueue(()=>{
+  host.focusResource=(doc,subject,wanted)=>enqueue(()=>{
     if(!wanted())return null;
     return actions.runCommand('读取图层预览',async ctx=>{
       const valid=()=>wanted()&&!(ctx&&ctx.isCancelled);
       const current=async()=>valid()&&(await actions.marqueeStamp(doc))===doc.marqueeStamp;
       if(!await current())return null;
-      const result=await preview(doc,row,valid);
+      const result=await preview(doc,subject,valid);
       return await current()?result:null;
     });
   });
