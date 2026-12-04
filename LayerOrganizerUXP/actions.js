@@ -16,7 +16,7 @@ function createActionHost(ps, helpers, apiVersion) {
   const ordinal = { _enum: 'ordinal', _value: 'targetEnum' };
   const docRef = id => ({ _ref: 'document', _id: id });
   const layerRef = id => ({ _ref: 'layer', _id: id });
-  const props = ['color','layerID','name','layerSection','layerKind','visible','background','group','layerLocking',
+  const props = ['color','layerID','linkedLayerIDs','name','layerSection','layerKind','visible','background','group','layerLocking',
     'bounds','boundsNoEffects','boundsNoMask','hasUserMask','hasVectorMask','userMaskEnabled','vectorMaskEnabled','hasFilterMask','layerEffects','mode','opacity','fillOpacity','artboardEnabled','artboard'];
   const rules = require('./model.js');
   async function current() {
@@ -52,6 +52,14 @@ function createActionHost(ps, helpers, apiVersion) {
     const box = bounds(raw);
     return box && box.left === box.right && box.top === box.bottom;
   }
+  async function documentPath(doc){
+    let path;
+    try{path=app.activeDocument.path;}catch(_){}
+    if(typeof path==='string'&&/[\\/]/.test(path)&&/\.(psd|psb)$/i.test(path))return path;
+    try{const [v]=await play([{_obj:'get',_target:[{_property:'fileReference'},docRef(doc.id)]}]);
+      const f=v.fileReference;return (typeof f==='string'?f:f&&f._path)||null;
+    }catch(_){return null;}
+  }
   async function snapshot(doc,owner=doc.id) {
     await checkDoc(owner);
     const target = docRef(doc.id);
@@ -85,19 +93,19 @@ function createActionHost(ps, helpers, apiVersion) {
         fullBounds:bounds(d.boundsNoMask),userMask:!!d.hasUserMask,vectorMask:!!d.hasVectorMask,userMaskEnabled:d.userMaskEnabled,vectorMaskEnabled:d.vectorMaskEnabled,filterMask:!!d.hasFilterMask,
         appearanceKey:JSON.stringify(d.layerEffects||null),kind:d.layerKind, hasEffects:!!d.layerEffects, hasMask:!!(d.hasUserMask||d.hasVectorMask||d.hasFilterMask),
         opacity:d.opacity,fillOpacity:d.fillOpacity,blend:d.mode && d.mode._value,
-        clipped,background:!!d.background,bounds:bounds(d.boundsNoEffects || d.bounds),effectBounds:bounds(d.bounds),
-        empty:!folder && d.layerKind === 1 && visible && !locked && !parent.unsafe && !clipChain && !d.background &&
+        links:Array.isArray(d.linkedLayerIDs)?d.linkedLayerIDs:[],linked:!!(d.linkedLayerIDs&&d.linkedLayerIDs.length),clipped,background:!!d.background,bounds:bounds(d.boundsNoEffects || d.bounds),effectBounds:bounds(d.bounds),
+        empty:!folder && d.layerKind === 1 && visible && !locked && !parent.unsafe && !(d.linkedLayerIDs&&d.linkedLayerIDs.length) && !clipChain && !d.background &&
           !d.hasUserMask && !d.hasVectorMask && !d.hasFilterMask && !d.layerEffects && zero(d.bounds) &&
           (!d.boundsNoMask || zero(d.boundsNoMask)) && (!d.boundsNoEffects || zero(d.boundsNoEffects))};
       parent.layers.push(record); rows.push(record);
       if (folder) {
-        const nested = {parent:record.id,layers:[],locked,hidden:!visible,unsafe:parent.unsafe || clipChain,
+        const nested = {parent:record.id,layers:[],locked,hidden:!visible,unsafe:parent.unsafe || clipChain || record.hasMask || record.hasEffects || record.linked,
           path,parents:parent.parents.concat(record.id)};
         stack.push(nested); containers.push(nested);
       }
     }
     if (stack.length !== 1) throw new Error('图层组结构已变化，请重新扫描。');
-    return {id:doc.id,name:doc.name,width:doc.width,height:doc.height,hostMajor:parseInt(app.version,10)||0,containers,rows,
+    return {id:doc.id,name:doc.name,filePath:await documentPath(doc),width:doc.width,height:doc.height,hostMajor:parseInt(app.version,10)||0,containers,rows,
       selected:selected.targetLayersIDs.map(r=>r._id)};
   }
   const selectable = row => !row.locked && !row.background;
@@ -501,9 +509,9 @@ function createActionHost(ps, helpers, apiVersion) {
       }};
     });
   }
-  async function locateGroup(id,groupId) {
+  async function locateGroup(id,groupId,inspectOnly=false) {
     async function locate() {
-      const s=await snapshot(await checkDoc(id)), row=s.rows.find(r=>r.id===groupId && r.group && selectable(r));
+      const s=await snapshot(await checkDoc(id)), row=s.rows.find(r=>r.id===groupId && r.group && (inspectOnly||selectable(r)));
       if (!row) throw new Error('文件夹已锁定或已删除。');
       let expanded=false;
       try {
@@ -523,6 +531,77 @@ function createActionHost(ps, helpers, apiVersion) {
     const [r]=await play([{_obj:'get',_target:[{_property:'layerID'},Object.assign({_ref:'layer'},ordinal),docRef(id)]}]);
     return r.layerID;
   }
-  return {runCommand,current,snapshot,activeLayerID,marqueeStamp,readFrame,selectionBounds,rename,group,pick,setLock,setColor,deleteEmpty,locateGroup};
+  const clean=require('./cleanup.js');
+  function assertStamp(s,stamp){if(clean.signature(s)!==stamp)throw Error('文档结构已变化，请重新检查。');}
+  async function scanClean(id){return runCommand('检查当前文档',async()=>{
+    const report=clean.scan(await snapshot(await checkDoc(id)));
+    try{
+      const [r]=await play([{_obj:'get',_target:[{_property:'XMPMetadataAsUTF8'},docRef(id)]}]);
+      if(typeof r.XMPMetadataAsUTF8==='string')report.metaCount=r.XMPMetadataAsUTF8.trim()?require('./metadata.js').xmlFields(r.XMPMetadataAsUTF8).known.size:0;
+    }catch(_){/* The saved file can be inspected separately on earlier hosts. */}
+    await checkDoc(id);return report;
+  });}
+  async function removeClean(id,category,ids,stamp){
+    if(!['empty','folders'].includes(category)||!ids.length)throw Error('请选择清洁项。');
+    return edit(id,'清洁空图层或文件夹',async before=>{
+      assertStamp(before,stamp);
+      const allowed=new Set(clean.scan(before)[category].map(r=>r.id));
+      if(ids.some(k=>!allowed.has(k))||new Set(ids).size!==ids.length)throw Error('候选已变化，请重新检查。');
+      const removed=new Set(ids);if(removed.size===before.rows.length)throw Error('至少保留一个图层。');
+      return {commands:ids.map(k=>({_obj:'delete',_target:[layerRef(k),docRef(id)]})),verify:after=>{
+        if(clean.signature({rows:before.rows.filter(r=>!removed.has(r.id))})!==clean.signature(after))throw Error('删除结果与确认列表不符。');
+        return ids.length;
+      }};
+    });
+  }
+  function equalImage(a,b){return !!a&&!!b&&rules.sameItems(a.dimensions,b.dimensions)&&rules.sameItems(a.data,b.data);}
+  async function moveNested(doc,before,k){
+    const {outer,inner}=clean.inspectNested(before,k);
+    const target=id=>[layerRef(id),docRef(doc.id)];
+    const layers=new Map(),groups=new Set(before.rows.filter(r=>r.group).map(r=>r.id));
+    function walk(list){for(const l of list){layers.set(l.id,l);if(groups.has(l.id))walk(l.layers);}}
+    walk(doc.layers);
+    const l=layers.get(inner.id),o=layers.get(outer.id);
+    if(!l||!o||typeof l.move!=='function')throw Error('宿主无法整体移动原子组。');
+    await l.move(o,ps.constants.ElementPlacement.PLACEBEFORE);
+    const between=await snapshot(await checkDoc(doc.id)),old=between.containers.find(v=>v.parent===outer.id);
+    const moved=between.rows.find(v=>v.id===inner.id);
+    if(!old||old.layers.length||!moved||rules.parentOf(moved)!==rules.parentOf(outer))throw Error('外组非空或内组位置异常。');
+    await play([{_obj:'delete',_target:target(outer.id)}]);
+    clean.verifyMove(before,await snapshot(await checkDoc(doc.id)),k);
+  }
+  let proven=null;
+  async function trialNested(id,k,stamp){
+    proven=null;
+    return runCommand('在临时副本核对嵌套',async ctx=>{
+      const doc=await checkDoc(id),s=await snapshot(doc);assertStamp(s,stamp);clean.inspectNested(s,k);
+      if(!ctx||typeof doc.duplicate!=='function'||!helpers.signature)throw Error('此版本无法在副本中核对并原子撤销。');
+      const position=s.rows.findIndex(r=>r.id===k);let verifiedImage;
+      const tmp=await doc.duplicate('小葵花-嵌套核对');
+      if(!tmp||tmp.id===id)throw Error('未取得独立副本。');
+      try{
+        if(ctx.hostControl.registerAutoCloseDocument)await ctx.hostControl.registerAutoCloseDocument(tmp.id);
+        const base=await snapshot(await checkDoc(tmp.id)),row=base.rows[position];
+        if(!row||row.path!==s.rows[position].path||base.rows.length!==s.rows.length)throw Error('副本结构与原件不一致。');
+        const prior=await helpers.signature(tmp);if(!prior)throw Error('无法读取完整画布。');
+        verifiedImage=prior;await moveNested(tmp,base,row.id);
+        if(!equalImage(prior,await helpers.signature(tmp)))throw Error('预演前后画布不一致。');
+      }finally{await tmp.closeWithoutSaving();}
+      assertStamp(await snapshot(await checkDoc(id)),stamp);proven={id,k,stamp,image:verifiedImage};return true;
+    });
+  }
+  async function applyNested(id,k,stamp){
+    if(!modern)throw Error('此版本仅支持检查。');
+    return edit(id,'精简已核对的嵌套',async (before,doc)=>{
+      assertStamp(before,stamp);clean.inspectNested(before,k);
+      const trial=proven;proven=null;
+      if(!trial||trial.id!==id||trial.k!==k||trial.stamp!==stamp)throw Error('请重新进行临时副本核对。');
+      const image=await helpers.signature(doc);if(!equalImage(image,trial.image))throw Error('原件画面与预演时不同，请重新核对。');
+      return {apply:()=>moveNested(doc,before,k),verify:async after=>{
+        clean.verifyMove(before,after,k);if(!equalImage(image,await helpers.signature(doc)))throw Error('画布复核失败，已撤回。');return true;
+      }};
+    });
+  }
+  return {runCommand,current,documentPath,scanClean,removeClean,trialNested,applyNested,snapshot,activeLayerID,marqueeStamp,readFrame,selectionBounds,rename,group,pick,setLock,setColor,deleteEmpty,locateGroup};
 }
 module.exports = createActionHost;

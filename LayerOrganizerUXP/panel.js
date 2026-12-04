@@ -11,6 +11,19 @@ module.exports=function mount(host){
   let candidates=[],blankIds=new Set(),blankKey='',dismissed=false,created=null,editing=null,batch=null,popup=null,dialog=null,scroll=0;
   let picture=null,zoom=1,panX=0,panY=0,drag=null,previewTicket=0,readTicket=0,lastWidth=0;
 
+  let tab='organize',anchor=null;
+  const sessionKey=Date.now().toString(36)+Math.random().toString(36).slice(2),docKeys=new Map();
+  function keyFor(d){
+    const prior=docKeys.get(d.id),key=d.filePath?'path:'+String(d.filePath).replace(/\\/g,'/').toLowerCase():prior||'session:'+sessionKey+':'+d.id;
+    if(prior&&prior.startsWith('session:')&&prior!==key){
+      const old=localStorage.getItem('xkh.colors.'+prior);
+      if(old){const list=Object.assign({},JSON.parse(localStorage.getItem('xkh.colors.'+key)||'{}'),JSON.parse(old));
+        localStorage.setItem('xkh.colors.'+key,JSON.stringify(list));localStorage.removeItem('xkh.colors.'+prior);}
+    }
+    docKeys.set(d.id,key);return 'xkh.colors.'+key;
+  }
+  function labels(){return JSON.parse(localStorage.getItem(keyFor(doc))||'{}');}
+  function saveLabel(id,value){const k=keyFor(doc),map=labels();if(value==='none')delete map[id];else map[id]=value;localStorage.setItem(k,JSON.stringify(map));}
   let normalTotal=0,skipTotal=0,renameCount=0,pendingCount=0;
   let nodes=new Map(),focusedNode=null;
   let checkRevision=0,marked=null,scanError=null;
@@ -32,7 +45,7 @@ module.exports=function mount(host){
     }
   }
   function reset(){
-    marked=null;scanError=null;rows=[];checked.clear();closed.clear();hasRead=false;focus=null;nativeActive=null;focusEpoch++;created=null;editing=null;batch=null;popup=null;dialog=null;
+    anchor=null;marked=null;scanError=null;rows=[];checked.clear();closed.clear();hasRead=false;focus=null;nativeActive=null;focusEpoch++;created=null;editing=null;batch=null;popup=null;dialog=null;
     candidates=[];blankIds.clear();blankKey='';dismissed=false;picture=null;previewTicket++;
     normalTotal=skipTotal=renameCount=pendingCount=0;nodes.clear();images.clear();previewSource=null;lastImageKey=null;clearTimeout(previewTimer);
     el('scroll').scrollTop=0;show(el('veil'),false);show(el('inline-options'),false);fit();
@@ -91,7 +104,7 @@ module.exports=function mount(host){
     function apply(p){picture=p;lastImageKey=key;describe(p);el('resource').setAttribute('src',p.src);fit();}
     if(images.has(key)){apply(images.get(key));return;}
     picture=null;lastImageKey=null;fit();empty.textContent='正在合成勾选资源…';
-    const wanted=()=>ticket===previewTicket&&visible&&!busy&&!batch&&!dialog&&doc===source;
+    const wanted=()=>ticket===previewTicket&&visible&&tab==='organize'&&!busy&&!batch&&!dialog&&doc===source;
     previewTimer=setTimeout(async()=>{
       if(!wanted())return;
       try{
@@ -111,6 +124,7 @@ module.exports=function mount(host){
   }
   el('panel').addEventListener('wheel',e=>{
     const list=el('scroll');
+    if(tab==='clean'){if(!el('clean-scroll').contains(e.target)){el('clean-scroll').scrollTop+=e.deltaY;e.preventDefault();}return;}
     if(!e.deltaY||dialog||el('stage').contains(e.target)||list.contains(e.target))return;
     list.scrollTop+=e.deltaY;e.preventDefault();
   },{passive:false});
@@ -170,7 +184,7 @@ module.exports=function mount(host){
     const keep=same&&rules.sameFrame(prior.frame,fresh.frame);
     const next=rules.readRows(fresh);
     checked=new Set(next.filter(r=>!r.disabled&&(keep&&oldRows.has(r.id)?checked.has(r.id)&&(!r.pending||oldRows.get(r.id).pending):!r.pending)).map(r=>r.id));
-    if(!keep){marked=null;closed.clear();if(explicit||!same)created=null;editing=null;popup=null;focus=null;}
+    if(!keep){anchor=null;marked=null;closed.clear();if(explicit||!same)created=null;editing=null;popup=null;focus=null;}
     doc=fresh;hasRead=read;rows=next;indexRows();
     candidates=rules.relatedEmpties(doc,rows);
     const key=JSON.stringify([doc.id,doc.frame&&[rules.rectKey(doc.frame),doc.frame.maskKey],candidates.map(r=>[r.id,r.path,r.leftHit,r.rightHit,r.beforeId,r.afterId])]);
@@ -235,10 +249,13 @@ module.exports=function mount(host){
     const list=el('rows');list.innerHTML='';nodes.clear();focusedNode=null;
     const containers=new Map(),maxDepth=rows.reduce((depth,row)=>Math.max(depth,row.depth),1);
     const indentStep=Math.min(10,el('panel').clientWidth*.33/maxDepth);
+    const localLabels=doc?labels():{};
     for(const r of rows){
       const parent=containers.get(rules.parentOf(r))||list;
       const row=make('div','layer-row'+(r.id===focus?' focus':'')+(r.disabled?' protected':''));row.id='row-'+r.id;const controls={r};nodes.set(r.id,controls);if(r.id===focus)focusedNode=row;
-      const indent=make('span','indent');indent.style.width=r.depth*indentStep+'px';row.appendChild(indent);
+      if(r.group)row.classList.add('group-row');
+      const slot=make('span','check-slot');row.appendChild(slot);
+      const indent=make('span','indent');if(r.depth)indent.classList.add('branch');indent.style.width=r.depth*indentStep+'px';row.appendChild(indent);
       if(r.group){
         const children=make('div','folder-children');containers.set(r.id,children);
         const toggle=button('folder-toggle','','展开或折叠 '+r.name,()=>{
@@ -250,12 +267,12 @@ module.exports=function mount(host){
       }
       if(!r.contextOnly){
         const box=make('input');box.setAttribute('type','checkbox');box.setAttribute('aria-label','勾选 '+r.name);box.checked=checked.has(r.id);box.disabled=r.disabled||busy;
-        controls.box=box;box.addEventListener('change',()=>{if(busy){box.checked=checked.has(r.id);return;}chooseRow(r,box.checked);created=null;counts();footer();if(box.checked)setFocus(r.id);previewChecks();});row.appendChild(box);
+        controls.box=box;box.addEventListener('change',()=>{if(busy){box.checked=checked.has(r.id);return;}chooseRow(r,box.checked);created=null;counts();footer();if(box.checked)setFocus(r.id);previewChecks();});slot.appendChild(box);
       }
       if(r.group){
-        const color=colors.find(v=>v[0]===r.color)||colors[0];
-        const swatch=button('swatch','','修改「'+r.name+'」的色标（'+color[1]+'）',()=>openDialog('color',r));
-        const chip=make('span');chip.style.backgroundColor=color[2];swatch.appendChild(chip);swatch.disabled=!!r.locked;row.appendChild(swatch);
+        const value=localLabels[r.id]||'none',preset=colors.find(v=>v[0]===value);
+        const swatch=button('swatch','','修改「'+r.name+'」的色标（'+(preset?preset[1]:value)+'）',()=>openDialog('color',r));
+        const chip=make('span');chip.style.backgroundColor=preset?preset[2]:value;swatch.appendChild(chip);row.appendChild(swatch);
       }
       if(r.group||r.clipped)row.appendChild(make('span','kind',r.group?'▱':'↳'));
       if(editing&&editing.id===r.id){
@@ -263,7 +280,16 @@ module.exports=function mount(host){
         inp.addEventListener('input',()=>{editing.value=inp.value;openOptions(inp,'inline');});
         inp.addEventListener('keydown',e=>editKey(e,inp,'inline'));
       }else{
-        const name=button('layer-name',r.name,r.path,()=>{if(editing)stopEdit();setFocus(r.id,true);});
+        const name=button('layer-name',r.name,r.path,e=>{
+          if(editing)stopEdit();
+          if(e.shiftKey&&!r.disabled){
+            const span=require('./cleanup.js').range(rows,closed,anchor,r.id);
+            if(span.length){for(const item of span){chooseRow(item,true);const n=nodes.get(item.id);if(n&&n.box)n.box.checked=true;}
+              created=null;counts();footer();previewChecks();}
+            else anchor=r.id;
+          }else anchor=r.disabled?null:r.id;
+          setFocus(r.id,true);
+        });
         name.addEventListener('dblclick',()=>startEdit(r));row.appendChild(name);
       }
       if(r.group){
@@ -353,6 +379,7 @@ module.exports=function mount(host){
     work(async()=>{await host.rename(doc.id,[{id:e.id,name:e.old,nextName:next}],false,doc.frame,manual());stopEdit();await refresh();status('已修改图层名称。');});
   }
   document.addEventListener('keydown',e=>{
+    if(tab==='clean')return;
     if(e.key==='F2'&&!batch&&!dialog&&!editing){const r=rows.find(v=>v.id===focus);if(r){e.preventDefault();startEdit(r);}}
     if(e.key==='Escape'&&dialog&&!busy){e.preventDefault();closeDialog(false);}
   });
@@ -428,22 +455,37 @@ module.exports=function mount(host){
   let dialogColor='none',groupMode='loose',colorFolder=null;
   function palette(body,initial){
     dialogColor=initial;
-    const label=make('div','group-summary','颜色标签'),bar=make('div','palette');body.appendChild(label);body.appendChild(bar);
+    const label=make('div','group-summary','插件色标'),bar=make('div','palette');body.appendChild(label);body.appendChild(bar);
+    const custom=make('input');custom.id='custom-color';custom.setAttribute('type','text');custom.setAttribute('placeholder','自定义色 #RRGGBB');
+    custom.setAttribute('aria-label','自定义色');custom.value=initial.startsWith('#')?initial:'';
     const buttons=new Map();
-    for(const [value,name,hex] of colors.slice(0,doc.hostMajor>=25?colors.length:8)){
-      const b=button('','',name,()=>{
-        dialogColor=value;for(const [key,other] of buttons)other.setAttribute('aria-pressed',String(key===value));label.textContent='颜色标签 · '+name;
-      });
+    function paint(){for(const [key,b] of buttons)b.setAttribute('aria-pressed',String(key===dialogColor));}
+    for(const [value,name,hex] of colors){
+      const b=button('','',value==='none'?'清除色标':name,()=>{dialogColor=value;custom.value='';paint();});
       const fill=make('span');fill.style.backgroundColor=hex;b.appendChild(fill);bar.appendChild(b);buttons.set(value,b);
-      b.setAttribute('aria-pressed',String(initial===value));if(initial===value)label.textContent='颜色标签 · '+name;
     }
+    paint();body.appendChild(custom);custom.addEventListener('input',()=>{dialogColor=custom.value.trim()||'none';paint();});
+    const line=make('label','review-line'),check=make('input');check.id='sync-color';check.setAttribute('type','checkbox');
+    line.appendChild(check);line.appendChild(make('span','','同步到 PS'));body.appendChild(line);
+    const native=make('div','palette');native.id='native-color';body.appendChild(native);show(native,false);
+    const choices=new Map();
+    for(const [value,name,hex] of colors.slice(0,doc.hostMajor>=25?colors.length:8)){
+      const b=button('','','PS '+name,()=>{native.setAttribute('data-value',value);for(const [k,v] of choices)v.setAttribute('aria-pressed',String(k===value));});
+      const dot=make('span');dot.style.backgroundColor=hex;b.appendChild(dot);native.appendChild(b);choices.set(value,b);
+    }
+    check.addEventListener('change',()=>show(native,check.checked,'flex'));
+  }
+  function colorChoice(){
+    if(!colors.some(x=>x[0]===dialogColor)&&!/^#[a-f0-9]{6}$/i.test(dialogColor))throw Error('请输入六位十六进制颜色，如 #429BCA。');
+    const sync=el('sync-color').checked,native=el('native-color').getAttribute('data-value');
+    if(sync&&!native)throw Error('请明确选择要同步的 Photoshop 色标。');return sync?native:null;
   }
   function openDialog(type,folder=null){
     if(busy||!doc)return;scroll=el('scroll').scrollTop;stopEdit();previewTicket++;clearTimeout(previewTimer);dialog=type;el('dialog-info').className='';const body=el('dialog-body');body.innerHTML='';
     el('confirm').className=type==='blanks'?'danger':'primary';show(el('veil'),true,'flex');
     if(type==='color'){
       colorFolder=folder;el('dialog-title').textContent='文件夹颜色标签';el('dialog-info').textContent=folder.name;
-      el('cancel').textContent='取消';el('confirm').textContent='应用';el('confirm').disabled=false;palette(body,folder.color||'none');
+      el('cancel').textContent='取消';el('confirm').textContent='应用';el('confirm').disabled=false;palette(body,labels()[folder.id]||'none');
     }else if(type==='blanks'){
       el('dialog-title').textContent='删除空白图层？';el('cancel').textContent='全部保留';
       for(const r of candidates){
@@ -501,16 +543,17 @@ module.exports=function mount(host){
     try{
       await work(async()=>{
         if(dialog==='color'){
-          if(colorFolder.color!==dialogColor)await host.setColor(doc.id,colorFolder.id,dialogColor,colorFolder.color);
-          closeDialog(false);await refresh();status('已更新文件夹色标。');
+          const native=colorChoice();
+          if(native&&native!==colorFolder.color)await host.setColor(doc.id,colorFolder.id,native,colorFolder.color);
+          saveLabel(colorFolder.id,dialogColor);closeDialog(false);if(native)await refresh();status('已更新文件夹色标。');
         }else if(dialog==='blanks'){
           const chosen=candidates.filter(r=>blankIds.has(r.id));
           try{const n=await host.deleteEmpty(doc.id,chosen,doc.frame);closeDialog(false);await refresh();status('已删除 '+n+' 个空白层。');}
           catch(e){closeDialog(false);await refresh();throw e;}
         }else if(dialog==='group'){
           const plan=rules.groupPlan(doc,checked,groupMode);if(plan.reason)throw new Error(plan.reason);
-          const result=await host.group(doc.id,plan.requested,name,lock,{mode:groupMode,color:dialogColor,frame:doc.frame,manualPending:manual(),shape:plan.key});
-          created=result;closeDialog(false);await refresh();status('已创建「'+result.name+'」。');
+          const result=await host.group(doc.id,plan.requested,name,lock,{mode:groupMode,color:colorChoice()||'none',frame:doc.frame,manualPending:manual(),shape:plan.key});
+          if(dialogColor!=='none')saveLabel(result.id,dialogColor);created=result;closeDialog(false);await refresh();status('已创建「'+result.name+'」。');
         }
       });
     }finally{
@@ -531,7 +574,7 @@ module.exports=function mount(host){
     const w=el('panel').clientWidth,h=el('panel').clientHeight,key=w+'x'+h;if(lastWidth===key)return;lastWidth=key;el('stage').style.height=Math.round(Math.min(w*.56,h*.36))+'px';el('panel').className=w<=300?'narrow':'';draw();
   }
   async function followActive(){
-    if(!doc||dialog||editing||batch||busy)return;
+    if(tab!=='organize'||!doc||dialog||editing||batch||busy)return;
     const source=doc,epoch=focusEpoch;
     const stamp=await host.marqueeStamp(source);
     if(!visible||busy||doc!==source||editing||dialog||batch)return;
@@ -567,11 +610,21 @@ module.exports=function mount(host){
       if(!busy){
         const active=await host.current();
         if(!busy&&(active&&active.id)!==(doc&&doc.id))await refresh();
-        if(!busy)await followActive();
+        if(!busy){cleaner.documentChanged(active);if(tab==='organize')await followActive();}
       }
     }catch(e){if(visible&&!busy)status(e.message||String(e),true);}
     finally{polling=false;schedule(600);}
   }
+  const cleaner=require('./clean-panel.js')(host,{el,make,button,show});
+  function switchTab(next){
+    if(tab===next||busy||dialog||cleaner.busy())return;
+    tab=next;const clean=tab==='clean';closeOptions();show(el('workspace'),!clean,'flex');show(el('clean-page'),clean,'flex');
+    el('organize-tab').setAttribute('aria-selected',String(!clean));el('clean-tab').setAttribute('aria-selected',String(clean));
+    if(clean){previewTicket++;clearTimeout(previewTimer);cleaner.documentChanged(doc);}
+    else{schedule(0);if(doc&&hasRead)preview();}
+  }
+  el('organize-tab').addEventListener('click',()=>switchTab('organize'));
+  el('clean-tab').addEventListener('click',()=>switchTab('clean'));
   host.onMarqueeChange(()=>schedule(180));
   return {show(){if(visible)return;visible=true;layout();schedule(0);if(doc&&hasRead)preview();},
     hide(){visible=false;clearTimeout(timer);clearTimeout(previewTimer);previewTicket++;}};
