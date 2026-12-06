@@ -86,21 +86,30 @@ function createActionHost(ps, helpers, apiVersion) {
       const folder = section === 'layerSectionStart', parent = stack[stack.length-1];
       if ((!folder && section !== 'layerSectionContent') || !Number.isInteger(d.layerID)) throw new Error('无法识别图层结构。');
       const locks = d.layerLocking || {};
-      const selfLocked = Object.keys(locks).some(k => k!=='protectNone' && locks[k] === true);
+      const selfLocked = Object.keys(locks).some(k => k!=='protectNone' && k!=='protectArtboardAutonest' && locks[k] === true);
       const path = parent.path.concat([d.name]);
       const clipped = d.group === true, previous = parent.layers[parent.layers.length-1];
       const clipChain = clipped || !!(previous && previous.clipped);
       const visible = d.visible === true && !parent.hidden;
       const locked = selfLocked || parent.locked;
+      // An empty effects descriptor can contain just its type, scale and master switch.
+      const effects = d.layerEffects;
+      const hasEffects = !!effects && Object.keys(effects).some(key =>
+        !['_obj','scale','masterFXSwitch','_class'].includes(key) &&
+        (Array.isArray(effects[key]) ? effects[key].length > 0 : !!effects[key]));
+      const pixelBounds = [d.bounds,d.boundsNoEffects,d.boundsNoMask].filter(v=>v!=null);
+      const blankPixels = !folder && d.layerKind===1 && pixelBounds.length>0 && pixelBounds.every(zero);
       const record = {id:d.layerID,name:d.name,color:d.color&&d.color._value||'none',path:path.join(' / '),parents:parent.parents,depth:stack.length-1,
-        artboardBounds:bounds(d.artboard && d.artboard.artboardRect),artboard:!!(d.artboardEnabled||d.artboard),group:folder,selfLocked,fullyLocked:locks.protectAll === true,inherited:parent.locked,locked,visible,ownVisible:d.visible===true,
+        artboardBounds:bounds(d.artboard && d.artboard.artboardRect),artboard:folder&&!!(d.artboardEnabled||d.artboard&&d.artboard.artboardRect),group:folder,selfLocked,fullyLocked:locks.protectAll === true,inherited:parent.locked,locked,visible,ownVisible:d.visible===true,
         fullBounds:bounds(d.boundsNoMask),userMask:!!d.hasUserMask,vectorMask:!!d.hasVectorMask,userMaskEnabled:d.userMaskEnabled,vectorMaskEnabled:d.vectorMaskEnabled,filterMask:!!d.hasFilterMask,
-        effects:d.layerEffects,fxVisible:d.layerFXVisible!==false,appearanceKey:JSON.stringify(d.layerEffects||null),kind:d.layerKind, hasEffects:!!d.layerEffects, hasMask:!!(d.hasUserMask||d.hasVectorMask||d.hasFilterMask),
+        effects,fxVisible:d.layerFXVisible!==false,appearanceKey:JSON.stringify(effects||null),kind:d.layerKind,hasEffects,hasMask:!!(d.hasUserMask||d.hasVectorMask||d.hasFilterMask),
         opacity:d.opacity,fillOpacity:d.fillOpacity,blend:d.mode && d.mode._value,
         links:Array.isArray(d.linkedLayerIDs)?d.linkedLayerIDs:[],linked:!!(d.linkedLayerIDs&&d.linkedLayerIDs.length),clipped,background:!!d.background,bounds:bounds(d.boundsNoEffects || d.bounds),effectBounds:bounds(d.bounds),
-        empty:!folder && d.layerKind === 1 && visible && !locked && !parent.unsafe && !(d.linkedLayerIDs&&d.linkedLayerIDs.length) && !clipChain && !d.background &&
-          !d.hasUserMask && !d.hasVectorMask && !d.hasFilterMask && !d.layerEffects && zero(d.bounds) &&
-          (!d.boundsNoMask || zero(d.boundsNoMask)) && (!d.boundsNoEffects || zero(d.boundsNoEffects))};
+        boardBackground:d.artboard&&d.artboard.artboardBackgroundType,
+        blankPixels,unknownPixels:!folder&&d.layerKind===1&&!blankPixels&&
+          !pixelBounds.some(b=>rules.area(bounds(b))>0),
+        empty:blankPixels && visible && !locked && !parent.unsafe && !(d.linkedLayerIDs&&d.linkedLayerIDs.length) && !clipChain && !d.background &&
+          !d.hasUserMask && !d.hasVectorMask && !d.hasFilterMask && !hasEffects};
       parent.layers.push(record); rows.push(record);
       if (folder) {
         const nested = {parent:record.id,layers:[],locked,hidden:!visible,unsafe:parent.unsafe || clipChain || record.hasMask || record.hasEffects || record.linked,
@@ -587,7 +596,9 @@ function createActionHost(ps, helpers, apiVersion) {
   const clean=require('./cleanup.js');
   function assertStamp(s,stamp){if(clean.signature(s)!==stamp)throw Error('文档结构已变化，请重新检查。');}
   async function scanClean(id){return runCommand('检查当前文档',async()=>{
-    const report=clean.scan(await snapshot(await checkDoc(id)));
+    const data=await snapshot(await checkDoc(id));
+    if(!data.rows.length)throw Error('Photoshop 未返回图层清单。');
+    const report=clean.scan(data);
     try{
       const [r]=await play([{_obj:'get',_target:[{_property:'XMPMetadataAsUTF8'},docRef(id)]}]);
       if(typeof r.XMPMetadataAsUTF8==='string')report.metaCount=r.XMPMetadataAsUTF8.trim()?require('./metadata.js').xmlFields(r.XMPMetadataAsUTF8).known.size:0;

@@ -119,7 +119,7 @@ module.exports=function mount(host){
   function previewChecks(){
     draw();preview();
   }
-  function preview(){
+  function preview(proof=false){
     const ticket=++previewTicket;clearTimeout(previewTimer);
     if(previewSource!==doc){
       const sameView=previewSource&&doc&&previewSource.id===doc.id&&rules.sameFrame(previewSource.frame,doc.frame);
@@ -128,7 +128,7 @@ module.exports=function mount(host){
     }
     const source=doc,count=checked.size,key=Array.from(checked).sort((a,b)=>a-b).join(',');
     const state=el('preview-state'),empty=el('empty-preview');
-    function describe(p){state.textContent=p&&p.note||'';state.setAttribute('title',p&&p.detail||state.textContent);}
+    function describe(p){show(el('proof'),!!(host.proofResource&&p&&p.approximate));state.textContent=p&&p.note||'';state.setAttribute('title',p&&p.detail||state.textContent);}
     empty.setAttribute('title','');show(el('retry'),!!scanError);
     if(scanError||!source||!hasRead||!source.frame||!count){
       picture=null;lastImageKey=null;fit();describe(null);
@@ -136,7 +136,7 @@ module.exports=function mount(host){
       if(scanError){empty.setAttribute('title',scanError);state.textContent=scanError;}
       return;
     }
-    if(lastImageKey===key&&picture){describe(picture);return;}
+    if(!proof&&lastImageKey===key&&picture){describe(picture);return;}
     function apply(p){
       if(picture&&picture.sourceBounds&&p.sourceBounds){
         const old=picture.sourceBounds,next=p.sourceBounds,w=stage.clientWidth-12,h=stage.clientHeight-12;
@@ -151,14 +151,14 @@ module.exports=function mount(host){
     function unavailable(message,detail=''){
       picture=null;lastImageKey=null;describe(null);fit();empty.textContent=message;empty.setAttribute('title',detail);
     }
-    if(images.has(key)){apply(images.get(key));return;}
+    if(!proof&&images.has(key)){apply(images.get(key));return;}
     if(!picture)empty.textContent='正在合成勾选资源…';
     const wanted=()=>ticket===previewTicket&&visible&&tab==='organize'&&!busy&&!batch&&!dialog&&doc===source;
     previewTimer=setTimeout(async()=>{
       if(!wanted())return;
       try{
         const subject=rows.filter(r=>checked.has(r.id));
-        const p=await host.focusResource(source,subject,wanted);
+        const p=await (proof?host.proofResource:host.focusResource)(source,subject,wanted);
         if(!wanted())return;
         if(!p){unavailable('勾选资源在选区内没有可预览像素');return;}
         if(p.src.length<4000000){
@@ -169,7 +169,8 @@ module.exports=function mount(host){
       }catch(error){
         if(wanted()){
           if(error.code==='STALE_PREVIEW'){await work(()=>refresh(true));return;}
-          unavailable('当前无法只读预览',error.message||String(error));
+          unavailable(proof?'原样式核对失败':'当前无法只读预览',error.message||String(error));
+          state.textContent=error.message||String(error);show(el('proof'),!!host.proofResource);
         }
       }
     },160);
@@ -241,6 +242,7 @@ module.exports=function mount(host){
     previewArea.addEventListener(name,previewWheel,{passive:false});
     el('panel').addEventListener(name,routeWheel,{passive:false});
   }
+  el('proof').addEventListener('click',()=>preview(true));
   el('fit').addEventListener('click',fit);
   function beginPan(e){
     if(!picture||drag||dialog||batch||tab!=='organize'||(e.button!=null&&e.button!==0))return;
@@ -494,6 +496,7 @@ module.exports=function mount(host){
         const name=button('layer-name',r.name,r.path,e=>{e.stopPropagation();focusName(r);});
         name.addEventListener('dblclick',e=>{e.stopPropagation();startEdit(r);});
         row.appendChild(name);
+        if(!r.group&&r.hasEffects)row.appendChild(make('span','fx-mark','fx'));
       }
       if(r.group){
         const label=(r.locked?'解锁 ':'锁定 ')+r.name;
@@ -740,7 +743,7 @@ module.exports=function mount(host){
         if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){e.preventDefault();submitDialog();}
       });
       const modes=make('div','group-modes'),options=new Map(),plans=new Map();body.appendChild(modes);
-      for(const [mode,name] of [['loose','同级散层'],['whole','整组加入'],['copy','复制到新组']]){
+      for(const [mode,name] of [['loose','资源打组'],['whole','保留文件夹打组']]){
         const b=button('',name,name,()=>{groupMode=mode;describe();});modes.appendChild(b);options.set(mode,b);
       }
       const refs=new Map(doc.rows.map(r=>[r.id,r])),summary=make('div','group-summary');body.appendChild(summary);
@@ -751,12 +754,11 @@ module.exports=function mount(host){
         const plan=plans.get(groupMode),names=ids=>ids.map(k=>refs.get(k).name).join('、');
         for(const [m,b] of options)b.setAttribute('aria-pressed',String(m===groupMode));
         el('dialog-info').textContent=groupMode==='loose'?'将打组 '+plan.ids.length+' 个散层，保留 '+plan.groups.length+' 个已有组':
-          (groupMode==='copy'?'将复制 ':'将加入 ')+plan.ids.length+' 项';
+          '将加入 '+plan.ids.length+' 项';
         const notes=[];
         if(plan.ids.length)notes.push('资源：'+names(plan.ids));
         if(plan.groups.length&&groupMode==='loose')notes.push('原位保留：'+names(plan.groups));
         if(plan.groups.length&&groupMode==='whole')notes.push('整组加入（含框外子层）：'+names(plan.groups));
-        if(groupMode==='copy')notes.push('原图层留在原位。新组初始隐藏，可在 PS 中打开查看副本。');
         if(plan.retained.length)notes.push('共享基底留在原位：'+names(plan.retained));
         if(plan.mask)notes.push('将添加画布蒙版');
         if(plan.mattes.length)notes.push('剪切基底（依赖）：'+names(plan.mattes));

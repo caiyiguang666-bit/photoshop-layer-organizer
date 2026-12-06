@@ -41,7 +41,7 @@ def build(output_dir):
 
     files = {path.relative_to(PLUGIN).as_posix(): path.read_bytes()
              for path in sorted(PLUGIN.rglob("*")) if path.is_file()}
-    expected = {"main.js", "actions.js", "panel.js", "model.js", "naming.js", "resource.js", "selection.js", "quick-preview.js", "focus.js", "preview-fx.js", "grouping.js", "cleanup.js", "clean-panel.js", "metadata.js",
+    expected = {"main.js", "actions.js", "panel.js", "model.js", "naming.js", "resource.js", "selection.js", "quick-preview.js", "focus.js", "preview-fx.js", "native-proof.js", "grouping.js", "cleanup.js", "clean-panel.js", "metadata.js",
                 "manifest.json", "index.html", "styles.css", "icons/checkerboard.png"}
     expected.update(f"icons/{name}{scale}.png" for name in ("panel-dark", "panel-light", "plugin") for scale in ("", "@2x"))
     expected.update(f"icons/clean-{name}.png" for name in ("empty", "folders", "nested", "meta"))
@@ -74,6 +74,7 @@ def build(output_dir):
             for name, data in family_files.items():
                 add_file(archive, name, data)
         script = template.replace("@PLUGIN_VERSION@", version).replace("@PLUGIN_ID@", target["id"]).replace("@DESTINATION@", folder)
+        script = script.replace("@EXPECTED_FILES@", ", ".join("'" + name + "'" for name in sorted(expected)))
         script += "\n".join(textwrap.wrap(base64.b64encode(payload.getvalue()).decode("ascii"), 76)) + "\n"
         script_bytes = windows_script(script)
         combined[f"UXP/Install-{family}.cmd"] = script_bytes

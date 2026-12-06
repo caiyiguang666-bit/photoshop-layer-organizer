@@ -17,18 +17,32 @@ function safe(r,tree){
 }
 function signature(s){
   return JSON.stringify(s.rows.map(r=>[r.id,r.parents,r.name,r.kind,r.group,r.visible,r.locked,r.color,r.bounds,r.fullBounds,
-    r.effectBounds,r.appearanceKey,r.hasMask,r.userMask,r.vectorMask,r.filterMask,r.artboard,r.selfLocked,r.fullyLocked,r.linked,r.userMaskEnabled,r.vectorMaskEnabled,r.blend,r.opacity,r.fillOpacity,r.clipped,r.links,r.empty]));
+    r.effectBounds,r.appearanceKey,r.hasMask,r.userMask,r.vectorMask,r.filterMask,r.artboard,r.selfLocked,r.fullyLocked,r.linked,r.userMaskEnabled,r.vectorMaskEnabled,r.blend,r.opacity,r.fillOpacity,r.clipped,r.links,r.empty,r.blankPixels,r.unknownPixels]));
+}
+function protection(row,tree){
+  for(const item of [row,...row.parents.map(id=>tree.by.get(id))]){
+    if(item.locked)return row.inherited?'上级已锁定':'已锁定';
+    if(item.background||item===row&&item.artboard)return '背景或画板';
+    if(item.hasMask||item.hasEffects||item.linked)return '含蒙版、样式或链接依赖';
+    const siblings=tree.children.get(parentOf(item)),i=siblings.indexOf(item);
+    if(item.clipped||i>0&&siblings[i-1].clipped)return '属于剪切关系';
+  }
+  return '';
 }
 function scan(s){
   const tree=index(s),empty=[],folders=[],nested=[];
+  const skipped={empty:[],folders:[]},unknown=[];
   for(const r of s.rows){
-    if(!r.group){if(r.empty&&safe(r,tree))empty.push(r);continue;}
-    if(r.artboard)continue;
-    const kids=tree.children.get(r.id)||[];
-    if(!kids.length&&safe(r,tree))folders.push(r);
-    if(kids.length===1&&kids[0].group)nested.push(r);
+    if(r.unknownPixels){unknown.push(r);continue;}
+    const kids=r.group?tree.children.get(r.id):null;
+    if(r.group&&!kids)throw Error('未能读取文件夹内容：'+r.path);
+    if(r.group&&!r.artboard&&kids.length===1&&kids[0].group)nested.push(r);
+    if(r.group?(r.artboard||kids.length):!(r.blankPixels||r.empty))continue;
+    const reason=protection(r,tree);
+    if(reason)skipped[r.group?'folders':'empty'].push({path:r.path,reason});
+    else (r.group?folders:empty).push(r);
   }
-  return {snapshot:s,stamp:signature(s),empty,folders,nested};
+  return {snapshot:s,stamp:signature(s),empty,folders,nested,skipped,unknown};
 }
 function inspectNested(s,id){
   const tree=index(s),outer=tree.by.get(id),kids=tree.children.get(id)||[];

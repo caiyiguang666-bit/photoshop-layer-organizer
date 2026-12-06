@@ -23,7 +23,7 @@ function createPhotoshopHost(photoshop) {
       return actions.runCommand('核对画布选区',()=>actions.marqueeStamp(doc));
     }
   });
-  host.focusResource=(doc,subject,wanted)=>enqueue(()=>{
+  function readPreview(doc,subject,wanted,proof=false){return enqueue(()=>{
     if(!wanted())return null;
     return actions.runCommand('读取图层预览',async ctx=>{
       const valid=()=>wanted()&&!(ctx&&ctx.isCancelled);
@@ -32,10 +32,13 @@ function createPhotoshopHost(photoshop) {
       if(Number.isInteger(doc.historyStateID)&&(await actions.historyState(doc.id)).id!==doc.historyStateID){
         const error=Error('文档已编辑，正在刷新预览。');error.code='STALE_PREVIEW';throw error;
       }
-      const result=await preview(doc,subject,valid);
+      const isolate=proof?(...args)=>require('./native-proof.js')(photoshop,actions,storage,ctx,doc,...args,valid):null;
+      const result=await preview(doc,subject,valid,isolate);
       return await current()?result:null;
     });
-  });
+  });}
+  host.focusResource=(doc,subject,wanted)=>readPreview(doc,subject,wanted);
+  if(apiVersion===2)host.proofResource=(doc,subject,wanted)=>readPreview(doc,subject,wanted,true);
   const meta=()=>require('./metadata.js').adapter(storage,actions.documentPath,async id=>{
     const doc=await actions.current();if(!doc||doc.id!==id)throw Error('当前文档已切换。');return doc;
   });

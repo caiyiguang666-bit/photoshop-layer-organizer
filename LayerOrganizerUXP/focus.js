@@ -220,9 +220,10 @@ function overlayNative(tile,canvas,exclude){
 }
 module.exports=function focusReader(imaging){
   let prior,index;
-  return async function read(source,subject,wanted){
+  return async function read(source,subject,wanted,proof){
     if(!wanted()||!source.frame||!subject)return null;
-    if(!imaging||typeof imaging.getPixels!=='function')throw Error('此版本未提供只读图层预览。');
+    const canRead=imaging&&typeof imaging.getPixels==='function';
+    if(!canRead&&!proof)throw Error('此版本未提供只读图层预览。');
     if(prior!==source){index=indexSource(source,imaging);prior=source;}
     const current=index,multi=Array.isArray(subject);
     const rows=multi?leaves(source,current,subject):[subject];
@@ -256,12 +257,17 @@ module.exports=function focusReader(imaging){
     const width=Math.max(1,Math.ceil(spanX*scale)),height=Math.max(1,Math.ceil(spanY*scale));
     const rgba=new Uint8Array(width*height*4),stepX=spanX/width,stepY=spanY/height;
     const locations=new Map(),canvas={rgba,width,height,box,stepX,stepY,frame:source.frame};
-    let rendered=null;
-    if(native&&wanted()){
+    let rendered=null,proofPicture=null;
+    if(proof&&wanted()){
+      const proofResult=await proof(rows,box,width,height,canRead?((id,state)=>tileFrom(imaging,id,null,box,null,state)):null);
+      if(!wanted()||!proofResult)return null;
+      rendered=proofResult.tile;proofPicture=proofResult.picture;
+      if(!rendered&&!proofPicture)return null;
+    }else if(native&&wanted()){
       try{rendered=await current.get(null,box);}catch(_){/* Keep the isolated fallback on older hosts. */}
       if(!wanted())return null;
     }
-    const exact=rendered&&!native.overlap.length;
+    const exact=!!proofPicture||rendered&&(proof||!native.overlap.length);
     const track=(r,extent)=>{
       if(!extent)return;
       locations.set(r.id,extent);
@@ -301,8 +307,8 @@ module.exports=function focusReader(imaging){
       }
       while(stack.length)exitGroup();
     }
-    if(rendered){
-      overlayNative(rendered,canvas,native.overlap);
+    if(rendered||proofPicture){
+      if(rendered)overlayNative(rendered,canvas,proof?[]:native.overlap);
       if(exact)failed.length=0;
       for(const r of rows){
         if(locations.has(r.id))continue;
@@ -312,6 +318,7 @@ module.exports=function focusReader(imaging){
         if(b)track(r,{left:(b.left-box.left)/stepX,top:(b.top-box.top)/stepY,right:(b.right-box.left)/stepX,bottom:(b.bottom-box.top)/stepY});
       }
     }
+    if(proofPicture)return Object.assign(proofPicture,{locations,sourceBounds:box,note:'Photoshop 原样式'});
     let filled=false;
     for(let y=0;y<height;y++)for(let x=0;x<width;x++){
       const i=(y*width+x)*4;
@@ -323,6 +330,8 @@ module.exports=function focusReader(imaging){
     const result=encodePNG(rgba,width,height);result.locations=locations;result.sourceBounds=box;
     if(failed.length){result.note=failed.length+' 层无法预览'+(approximate?' · 部分样式近似':'');result.detail=failed.join('、');}
     else if(approximate)result.note='部分样式近似，外观以画布为准';
+    result.approximate=approximate||!!failed.length;
+    if(proof)result.note='Photoshop 原样式';
     return result;
   };
 };

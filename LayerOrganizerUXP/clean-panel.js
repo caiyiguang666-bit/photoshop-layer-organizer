@@ -4,13 +4,13 @@ module.exports=function cleanPanel(host,{el,make,button,show}){
   const titles={empty:'空白图层',folders:'空文件夹',nested:'嵌套精简',meta:'元数据'};
   const units={empty:'层',folders:'组',nested:'处',meta:'项'};
   let id=null,report=null,section='',running=false,generation=0,review=null,metaError='',drafts={},verified=new Set(),offset=0;
-  let lastScroll=0,applied=false;
+  let lastScroll=0,applied=false,scanFailed=false;
   const note=s=>{el('clean-status').textContent=s;};
   function documentChanged(doc){
     const next=doc?doc.id:null;
     el('clean-doc').textContent=doc?doc.name:'未打开文档';
     if(next!==id){
-      id=next;generation++;report=null;review=null;section='';drafts={};verified.clear();applied=false;running=false;lastScroll=0;offset=0;
+      id=next;generation++;scanFailed=false;report=null;review=null;section='';drafts={};verified.clear();applied=false;running=false;lastScroll=0;offset=0;
       el('clean-scroll').scrollTop=0;note(next?'检查只读取文档':'请先打开文档');render();
     }
     scanButton.disabled=!id||running;
@@ -24,7 +24,14 @@ module.exports=function cleanPanel(host,{el,make,button,show}){
     }}finally{if(ticket===generation){running=false;scanButton.disabled=!id;}}
   }
   async function scan(valid){
-    const s=await host.scanClean(id);if(!valid())return;
+    let s;
+    try{s=await host.scanClean(id);}
+    catch(error){
+      if(valid()){report=null;review=null;section='';drafts={};verified.clear();scanFailed=true;render();}
+      throw Error('未能检查 · '+(error.message||error));
+    }
+    if(!valid())return;
+    scanFailed=false;
     report=s;drafts={};review=null;verified.clear();section='';metaError='';offset=0;applied=false;lastScroll=0;
     note('已检查 · 尚未应用更改');render();
   }
@@ -41,27 +48,27 @@ module.exports=function cleanPanel(host,{el,make,button,show}){
   function render(){
     result.innerHTML='';show(scanButton,!section);
     if(!section){
-      let pair;
-      for(const [i,key] of Object.keys(titles).entries()){
-        if(i%2===0){pair=make('div','clean-pair');result.appendChild(pair);}
+      for(const key of Object.keys(titles)){
         const count=!report?null:key==='meta'?(review?review.rows.length:report.metaCount):report[key].length;
-        const value=!report?'待检查':count==null?'待查看':count+' '+units[key]+(key==='nested'&&count?'待核对':'');
-        const tile=make('div','clean-tile'),enabled=!!report&&(key==='meta'||count>0);
-        const label=titles[key]+' · '+value;
+        const unknown=key==='empty'&&report&&report.unknown&&report.unknown.length;
+        const skipped=report&&report.skipped&&report.skipped[key];
+        const value=!report?(scanFailed?'未能检查':'待检查'):unknown&&!count?'待核对':count==null?'待查看':count+' '+units[key]+(unknown?' +':'');
+        const tile=make('div','clean-tile'),enabled=!!report&&(key==='meta'||count>0||!!unknown||!!(skipped&&skipped.length));
+        const title=key==='nested'?'待核对嵌套':titles[key],label=title+' · '+value;
         tile.setAttribute('role','button');tile.setAttribute('tabindex',enabled?'0':'-1');
         tile.setAttribute('aria-label',label);tile.setAttribute('aria-disabled',String(!enabled));
         const open=()=>{if(!enabled||running)return;enter(key);if(key==='meta'&&!review)inspect();};
         tile.addEventListener('click',open);
         tile.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open();}});
-        const icon=make('img');icon.setAttribute('src','icons/clean-'+key+'.png');icon.setAttribute('alt','');
-        tile.appendChild(icon);tile.appendChild(make('strong','',titles[key]));tile.appendChild(make('span','metric',value));pair.appendChild(tile);
+        tile.appendChild(make('strong','',title));tile.appendChild(make('span','metric',value));
+        tile.appendChild(make('span','review-link',key==='nested'?'核对':key==='meta'?'查看':'复核'));result.appendChild(tile);
       }
-      if(report&&!report.empty.length&&!report.folders.length&&!report.nested.length&&(review?review.rows.length:report.metaCount)===0)note('未发现可清洁项');
+      if(report&&report.unknown&&report.unknown.length)note('有 '+report.unknown.length+' 层未能核对像素边界，请复核。');
       return;
     }
     if(section==='meta'){metadata();return;}
     if(section==='nested'){nested();return;}
-    const k=section,list=report[k],unit=units[k];header('删除'+titles[k]+'？');
+    const k=section,list=report[k],unit=units[k];header(titles[k]+'复核');
     const chosen=drafts[k]||(drafts[k]=new Set(list.map(r=>r.id))),count=make('div','group-summary');result.appendChild(count);
     const apply=action('',()=>run(async valid=>{
       const n=await host.removeClean(id,k,Array.from(chosen),report.stamp);
@@ -69,7 +76,12 @@ module.exports=function cleanPanel(host,{el,make,button,show}){
     },true),'danger');
     function update(){count.textContent='已选 '+chosen.size+' / '+list.length;apply.textContent='删除 '+chosen.size+' '+unit;apply.disabled=!chosen.size;}
     for(const r of list)toggle(result,r.path,chosen.has(r.id),on=>{on?chosen.add(r.id):chosen.delete(r.id);update();});
-    const bar=make('div','actions');bar.appendChild(action('全部保留',()=>{delete drafts[k];back();summary();}));bar.appendChild(apply);result.appendChild(bar);update();
+    const skipped=report.skipped&&report.skipped[k]||[];
+    const unknown=k==='empty'&&report.unknown||[];
+    if(skipped.length||unknown.length)result.appendChild(make('strong','clean-caption','已跳过'));
+    for(const r of skipped)result.appendChild(make('div','clean-detail',r.path+' · '+r.reason));
+    for(const r of unknown)result.appendChild(make('div','clean-detail',r.path+' · 未能核对像素边界'));
+    const bar=make('div','actions');bar.appendChild(action('取消',()=>{delete drafts[k];back();summary();}));bar.appendChild(apply);result.appendChild(bar);update();
   }
   function pager(list){
     const nav=make('div','compare-nav'),prev=action('上一项',()=>{offset--;render();}),next=action('下一项',()=>{offset++;render();});

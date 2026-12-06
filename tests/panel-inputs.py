@@ -219,7 +219,7 @@ with sync_playwright() as pw:
         assert tiles.count()==4 and all(t.get_attribute('aria-disabled')=='true' for t in tiles.all())
         page.locator('#scan-clean').click()
         # Use a genuine outer/inner pair when verifying the two structure views.
-        page.get_by_role('button',name='嵌套精简 · 1 处待核对').click()
+        page.get_by_role('button',name='待核对嵌套 · 1 处').click()
         assert page.locator('.structure-card').count()==2
         page.get_by_role('button',name='在临时副本中核对').click()
         apply=page.get_by_role('button',name='确认移除外层')
