@@ -2,7 +2,7 @@
   "manifestVersion": 4,
   "id": "com.layerorganizer.photoshop.uxp",
   "name": "小葵花插件",
-  "version": "0.17.3",
+  "version": "0.17.4",
   "main": "index.html",
   "host": {
     "app": "PS",

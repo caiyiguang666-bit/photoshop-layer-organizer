@@ -137,8 +137,23 @@ async function folderLock(major){
   const original=await cascade.api.snapshot(cascade.doc);
   assert(!original.rows.some(r=>r.locked));assert.deepEqual(original.selected,[350,246]);
 }
+async function dragAndRename(major){
+  const m=fixture(major),folder=m.by(20);
+  folder.box=rect(200,220);
+  folder.kids=[];
+  await m.api.rename(77,[{id:31,name:'玩家名字',nextName:'角色名称'}],false,rect(),[]);
+  await m.api.rename(77,[{id:10,name:'角色效果',nextName:'活动界面'}],false,rect(),[]);
+  assert.equal(m.by(31).name,'角色名称');assert.equal(m.by(10).name,'活动界面');
+  await assert.rejects(m.api.moveToFolder(77,350,20,rect(),[],10),/剪切或链接/);
+  folder.locked=true;
+  await assert.rejects(m.api.moveToFolder(77,31,20,rect(),[],null),/目标文件夹/);
+  folder.locked=false;
+  await assert.rejects(m.api.moveToFolder(77,31,20,rect(),[],10),/已被移动/);
+  assert.equal(await m.api.moveToFolder(77,31,20,rect(),[],null),true);
+  assert.deepEqual(folder.kids.map(r=>r.id),[31]);assert.equal(m.by(31).name,'角色名称');
+}
 (async()=>{for(const major of [22,24]){
-  await folderLock(major);
+  await dragAndRename(major);await folderLock(major);
   for(const ids of [[350,246],[350,254,246]])await run(major,ids,false);
   await run(major,[350,246],true);await protect(major,'loose');await protect(major,'whole');await copyFolder(major);
 }

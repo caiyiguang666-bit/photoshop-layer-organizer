@@ -60,7 +60,7 @@ function createActionHost(ps, helpers, apiVersion) {
   }
   function zero(raw) {
     const box = bounds(raw);
-    return box && box.left === box.right && box.top === box.bottom;
+    return box && box.left <= box.right && box.top <= box.bottom && (box.left === box.right || box.top === box.bottom);
   }
   async function documentPath(doc){
     let path;
@@ -104,7 +104,7 @@ function createActionHost(ps, helpers, apiVersion) {
       const hasEffects = !!effects && Object.keys(effects).some(key =>
         !['_obj','scale','masterFXSwitch','_class'].includes(key) &&
         (Array.isArray(effects[key]) ? effects[key].length > 0 : !!effects[key]));
-      const pixelBounds = [d.bounds,d.boundsNoEffects,d.boundsNoMask].filter(v=>v!=null);
+      const pixelBounds = [d.bounds,d.boundsNoEffects,d.boundsNoMask].filter(v=>bounds(v));
       const blankPixels = !folder && d.layerKind===1 && pixelBounds.length>0 && pixelBounds.every(zero);
       const record = {id:d.layerID,name:d.name,color:d.color&&d.color._value||'none',path:path.join(' / '),parents:parent.parents,depth:stack.length-1,
         artboardBounds:bounds(d.artboard && d.artboard.artboardRect),artboard:folder&&!!(d.artboardEnabled||d.artboard&&d.artboard.artboardRect),group:folder,selfLocked,transparencyLocked,fullyLocked:locks.protectAll === true,inherited:parent.locked,locked,visible,ownVisible:d.visible===true,
@@ -379,7 +379,7 @@ function createActionHost(ps, helpers, apiVersion) {
 
   function moveToFolder(id,layerId,folderId,frame,manualPending,expectedParent) {
     return edit(id,'移动图层到文件夹',async (before,doc,ctx)=>{
-      await validateScope(doc,before,[layerId,folderId],frame,manualPending,ctx,true);
+      await validateScope(doc,before,[layerId],frame,manualPending,ctx);
       const indexed=new Map(before.rows.map(r=>[r.id,r]));
       const layer=indexed.get(layerId),folder=indexed.get(folderId);
       if(!layer||layer.group||!selectable(layer)||!folder||!folder.group||folder.artboard||folder.locked)
@@ -393,16 +393,17 @@ function createActionHost(ps, helpers, apiVersion) {
       const bases=new Set(clips.values());
       if(affected.some(r=>r.linked||clips.has(r.id)||bases.has(r.id)))
         throw Error('存在剪切或链接依赖，无法单独移动此图层。');
-      const find=(layers,key)=>{
-        for(const item of layers){
-          if(item.id===key)return item;
-          const child=item.layers&&find(item.layers,key);
-          if(child)return child;
+      // Follow the known parent IDs. Only groups have a readable child collection on every host.
+      const resolve=row=>{
+        let list=app.activeDocument.layers;
+        for(const id of row.parents){
+          const parent=Array.from(list).find(item=>item.id===id);
+          if(!parent)return null;
+          list=parent.layers;
         }
-        return null;
+        return Array.from(list).find(item=>item.id===row.id);
       };
-      const root=app.activeDocument.layers;
-      const item=root&&find(root,layerId),target=root&&find(root,folderId);
+      const item=resolve(layer),target=resolve(folder);
       const placement=ps.constants&&ps.constants.ElementPlacement&&ps.constants.ElementPlacement.PLACEINSIDE;
       if(!item||!target||!(placement&&typeof item.move==='function')&&typeof target.addLayers!=='function')
         throw Error('此 Photoshop 版本无法拖拽移入文件夹。');

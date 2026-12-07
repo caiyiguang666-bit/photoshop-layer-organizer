@@ -7,7 +7,7 @@ const buildHost=new Function('require','document',fs.readFileSync(entry,'utf8')+
 const rules=fromPlugin('./model.js');
 
 async function check(api){
-  let activeScope=false,scopes=0,pixelReads=0,maskReads=0,selectionReads=0,historyWrites=0;
+  let copies=0,activeScope=false,scopes=0,pixelReads=0,maskReads=0,selectionReads=0,historyWrites=0;
   const selected=[55],area={left:10,top:20,right:30,bottom:40};
   function mustBeScoped(){
     if(api===2&&!activeScope)throw Error('The requested functionality is only allowed from inside a modal scope.');
@@ -19,9 +19,9 @@ async function check(api){
       dispose(){mustBeScoped();}
     }};
   }
-  const source={id:91,name:'框选.psd',width:90,height:100};
+  const source={id:91,name:'框选.psd',width:90,height:100,async duplicate(){copies++;throw Error('manual proof sentinel');}};
   const layers=[1,2].map(layerID=>({layerID,name:'按钮'+layerID,layerSection:{_value:'layerSectionContent'},layerKind:1,
-    bounds:area,boundsNoEffects:area,visible:true,hasUserMask:layerID===1}));
+    opacity:layerID===1?128:255,bounds:area,boundsNoEffects:area,visible:true,hasUserMask:layerID===1}));
   const ps={app:{documents:[source],activeDocument:source},
     core:{async executeAsModal(f){
       assert.equal(api,2);assert(!activeScope,'nested modal scope');activeScope=true;scopes++;
@@ -55,9 +55,11 @@ async function check(api){
   assert.equal(scopes,api===2?2:0);
   assert.equal(await host.focusResource(doc,focus,()=>false),null);
   assert.equal(scopes,api===2?2:0);
+  assert.equal(copies,0,'automatic preview must never switch documents');
   assert.deepEqual(selected,[55]);assert.equal(historyWrites,0);
   assert.equal(pixelReads,1);assert.equal(maskReads,1);assert(selectionReads>=2);
   assert.equal(await host.pick(doc.id,[1,2],doc.frame,[]),2);
   assert.deepEqual(selected,[1,2]);assert.equal(scopes,api===2?3:0);
+  if(api===2){await assert.rejects(host.proofResource(doc,focus,()=>true),/manual proof sentinel/);assert.equal(copies,1);}
 }
 (async()=>{await check(2);await check(1);console.log('PASS modal-only selection and preview pixels, standalone legacy reads, independent checks, no document writes or nested scopes');})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -11,7 +11,7 @@ module.exports=function cleanPanel(host,{el,make,button,show}){
     el('clean-doc').textContent=doc?doc.name:'未打开文档';
     if(next!==id){
       id=next;generation++;scanFailed=false;report=null;review=null;section='';drafts={};verified.clear();applied=false;running=false;lastScroll=0;offset=0;
-      el('clean-scroll').scrollTop=0;note(next?'检查只读取文档':'请先打开文档');render();
+      el('clean-scroll').scrollTop=0;note(next?'':'请先打开文档');render();
     }
     scanButton.disabled=!id||running;
   }
@@ -46,13 +46,16 @@ module.exports=function cleanPanel(host,{el,make,button,show}){
   }
   const summary=()=>note(applied?'已应用更改 · 已重新检查':'已检查 · 尚未应用更改');
   function render(){
-    result.innerHTML='';show(scanButton,!section);
+    result.innerHTML='';show(scanButton,!section);show(el('clean-doc').parentElement,!!section,'flex');
     if(!section){
+      let pair;
       for(const key of Object.keys(titles)){
+        if(key==='empty'||key==='nested'){pair=make('div','clean-pair');result.appendChild(pair);}
         const count=!report?null:key==='meta'?(review?review.rows.length:report.metaCount):report[key].length;
         const unknown=key==='empty'&&report&&report.unknown&&report.unknown.length;
         const skipped=report&&report.skipped&&report.skipped[key];
-        const value=!report?(scanFailed?'未能检查':'待检查'):unknown&&!count?'待核对':count==null?'待查看':count+' '+units[key]+(unknown?' +':'');
+        const total=count==null?null:count+(skipped?skipped.length:0);
+        const value=!report?(scanFailed?'未能检查':'待检查'):unknown&&!total?'待核对':total==null?'待查看':total+' '+units[key]+(skipped&&skipped.length?'（含 '+skipped.length+' 个受保护项）':'')+(unknown?' +':'');
         const tile=make('div','clean-tile'),enabled=!!report&&(key==='meta'||count>0||!!unknown||!!(skipped&&skipped.length));
         const title=key==='nested'?'待核对嵌套':titles[key],label=title+' · '+value;
         tile.setAttribute('role','button');tile.setAttribute('tabindex',enabled?'0':'-1');
@@ -60,8 +63,10 @@ module.exports=function cleanPanel(host,{el,make,button,show}){
         const open=()=>{if(!enabled||running)return;enter(key);if(key==='meta'&&!review)inspect();};
         tile.addEventListener('click',open);
         tile.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open();}});
-        tile.appendChild(make('strong','',title));tile.appendChild(make('span','metric',value));
-        tile.appendChild(make('span','review-link',key==='nested'?'核对':key==='meta'?'查看':'复核'));result.appendChild(tile);
+        const image=make('img');image.setAttribute('alt','');image.setAttribute('src','icons/clean-'+key+'.png');tile.appendChild(image);
+        tile.appendChild(make('strong','',titles[key]));
+        if(report||scanFailed)tile.appendChild(make('span','metric',value));
+        pair.appendChild(tile);
       }
       if(report&&report.unknown&&report.unknown.length)note('有 '+report.unknown.length+' 层未能核对像素边界，请复核。');
       return;

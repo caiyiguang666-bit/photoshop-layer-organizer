@@ -35,6 +35,8 @@ const host={current:async()=>active,marqueeStamp:async()=>active.marqueeStamp,re
     if(window.delayPreview){window.delayPreview=false;await new Promise(r=>window.resumePreview=r);}
     return {width:100,height:60,sourceBounds:{left:10,top:10,right:110,bottom:70},note:items.map(r=>r.id).join(','),locations:new Map(items.map(r=>[r.id,{left:0,top:0,right:40,bottom:30}])),
       src:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jfXcAAAAASUVORK5CYII='};},
+  rename:async(id,changes)=>{for(const change of changes){const r=rows.find(r=>r.id===change.id);if(r.name!==change.name)throw Error('stale');r.name=r.path=change.nextName;}return changes.length;},
+  moveToFolder:async(id,source,target,frame,manual,parent)=>{window.moves=(window.moves||[]).concat([[source,target,parent]]);return true;},
   setLock:async(id,key,on)=>{
     const group=rows.find(r=>r.id===key);group.selfLocked=group.fullyLocked=on;
     for(const r of rows){
@@ -82,6 +84,28 @@ with sync_playwright() as pw:
         assert page.locator('#row-1 input').is_checked() and '已锁定' in page.locator('#row-2').inner_text()
         lock.press('Enter');page.wait_for_function("document.querySelector('#row-2 .lock').getAttribute('aria-pressed')==='false'")
         assert page.locator('#row-3 input').is_enabled() and page.locator('#row-4 input').is_disabled()
+        # Exercise host events without click.detail or pointer button fields.
+        group_name=page.locator('#row-2 .layer-name')
+        group_name.evaluate("e=>{e.click();e.click()}")
+        page.locator('#inline-name').fill('活动界面')
+        page.locator('.save-name').click()
+        page.wait_for_function("document.querySelector('#row-2 .layer-name').textContent==='活动界面'")
+        click(1); page.locator('#rename-one').click()
+        page.locator('#inline-name').fill('主标题')
+        page.locator('#inline-name').press('Enter')
+        page.wait_for_function("document.querySelector('#row-1 .layer-name').textContent==='主标题'")
+        click(1);page.locator('#move-one').click()
+        page.locator('.destination').filter(has_text='活动界面').click()
+        page.wait_for_function('window.moves?.length===1')
+        page.locator('#row-1 .layer-name').scroll_into_view_if_needed()
+        page.locator('#row-2').scroll_into_view_if_needed()
+        first=page.locator('#row-1 .layer-name').bounding_box()
+        target=page.locator('#row-2').bounding_box()
+        page.mouse.move(first['x']+5,first['y']+6);page.mouse.down()
+        page.mouse.move(target['x']+20,target['y']+8);page.wait_for_timeout(375)
+        assert 'drop-target' in page.locator('#row-2').get_attribute('class')
+        page.mouse.up();page.wait_for_function('window.moves.length===2')
+        assert page.evaluate('window.moves')==[[1,2,None],[1,2,None]]
         check(2)
         page.locator('#all-label').click();expect([])
         check(70);check(3);click(1,'Shift');check(84,'Shift')

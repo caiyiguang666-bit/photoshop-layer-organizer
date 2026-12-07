@@ -22,7 +22,7 @@ function mock(){
   const getRows=()=>{
     const rows=[];function walk(list){for(const r of list){const b=r.empty?zero:box;
       rows.push({layerID:r.id,name:'层'+(r.id%100),layerKind:r.kids?7:1,layerSection:{_value:r.kids?'layerSectionStart':'layerSectionContent'},
-        mode:{_value:r.kids?'passThrough':'normal'},visible:true,bounds:b,boundsNoEffects:b,opacity:255,fillOpacity:255,layerLocking:{},hasUserMask:r.mask});
+        mode:{_value:r.kids?'passThrough':'normal'},visible:true,bounds:b,boundsNoEffects:r.empty?{...b,right:b.left+8}:b,boundsNoMask:{_obj:'unavailable'},opacity:255,fillOpacity:255,layerLocking:{},hasUserMask:r.mask});
       if(r.kids){walk(r.kids);rows.push({layerSection:{_value:'layerSectionEnd'}});}
     }}walk(active.tree);return rows.reverse();
   };
