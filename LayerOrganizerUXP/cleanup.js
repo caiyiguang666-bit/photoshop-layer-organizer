@@ -4,7 +4,7 @@ function index(snapshot){
   return {by:new Map(snapshot.rows.map(r=>[r.id,r])),children:new Map(snapshot.containers.map(c=>[c.parent,c.layers]))};
 }
 function plain(r){
-  return !!r&&r.visible&&!r.locked&&!r.artboard&&!r.background&&!r.hasMask&&!r.hasEffects&&
+  return !!r&&r.visible&&!r.locked&&!r.transparencyLocked&&!r.artboard&&!r.background&&!r.hasMask&&!r.hasEffects&&
     !r.clipped&&!r.linked&&r.opacity===255&&(r.fillOpacity===255||r.group&&r.fillOpacity===undefined)&&
     (r.blend==='normal'||r.group&&r.blend==='passThrough');
 }
@@ -17,11 +17,11 @@ function safe(r,tree){
 }
 function signature(s){
   return JSON.stringify(s.rows.map(r=>[r.id,r.parents,r.name,r.kind,r.group,r.visible,r.locked,r.color,r.bounds,r.fullBounds,
-    r.effectBounds,r.appearanceKey,r.hasMask,r.userMask,r.vectorMask,r.filterMask,r.artboard,r.selfLocked,r.fullyLocked,r.linked,r.userMaskEnabled,r.vectorMaskEnabled,r.blend,r.opacity,r.fillOpacity,r.clipped,r.links,r.empty,r.blankPixels,r.unknownPixels]));
+    r.effectBounds,r.appearanceKey,r.hasMask,r.userMask,r.vectorMask,r.filterMask,r.artboard,r.selfLocked,r.transparencyLocked,r.fullyLocked,r.linked,r.userMaskEnabled,r.vectorMaskEnabled,r.blend,r.opacity,r.fillOpacity,r.clipped,r.links,r.empty,r.blankPixels,r.unknownPixels]));
 }
 function protection(row,tree){
   for(const item of [row,...row.parents.map(id=>tree.by.get(id))]){
-    if(item.locked)return row.inherited?'上级已锁定':'已锁定';
+    if(item.locked||item.transparencyLocked)return row.inherited?'上级已锁定':'已锁定';
     if(item.background||item===row&&item.artboard)return '背景或画板';
     if(item.hasMask||item.hasEffects||item.linked)return '含蒙版、样式或链接依赖';
     const siblings=tree.children.get(parentOf(item)),i=siblings.indexOf(item);

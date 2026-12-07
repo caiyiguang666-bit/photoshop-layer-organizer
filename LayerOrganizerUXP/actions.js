@@ -52,6 +52,12 @@ function createActionHost(ps, helpers, apiVersion) {
     }
     return box;
   }
+  function opacity(value) {
+    const amount=typeof value==='number'?value:value&&value._value;
+    if(!Number.isFinite(amount))return undefined;
+    const byte=value&&value._unit==='percentUnit'?amount*255/100:amount;
+    return Math.max(0,Math.min(255,Math.round(byte)));
+  }
   function zero(raw) {
     const box = bounds(raw);
     return box && box.left === box.right && box.top === box.bottom;
@@ -86,7 +92,8 @@ function createActionHost(ps, helpers, apiVersion) {
       const folder = section === 'layerSectionStart', parent = stack[stack.length-1];
       if ((!folder && section !== 'layerSectionContent') || !Number.isInteger(d.layerID)) throw new Error('无法识别图层结构。');
       const locks = d.layerLocking || {};
-      const selfLocked = Object.keys(locks).some(k => k!=='protectNone' && k!=='protectArtboardAutonest' && locks[k] === true);
+      const transparencyLocked=locks.protectTransparency===true;
+      const selfLocked=Object.keys(locks).some(k=>!['protectNone','protectArtboardAutonest','protectTransparency'].includes(k)&&locks[k]===true);
       const path = parent.path.concat([d.name]);
       const clipped = d.group === true, previous = parent.layers[parent.layers.length-1];
       const clipChain = clipped || !!(previous && previous.clipped);
@@ -100,15 +107,15 @@ function createActionHost(ps, helpers, apiVersion) {
       const pixelBounds = [d.bounds,d.boundsNoEffects,d.boundsNoMask].filter(v=>v!=null);
       const blankPixels = !folder && d.layerKind===1 && pixelBounds.length>0 && pixelBounds.every(zero);
       const record = {id:d.layerID,name:d.name,color:d.color&&d.color._value||'none',path:path.join(' / '),parents:parent.parents,depth:stack.length-1,
-        artboardBounds:bounds(d.artboard && d.artboard.artboardRect),artboard:folder&&!!(d.artboardEnabled||d.artboard&&d.artboard.artboardRect),group:folder,selfLocked,fullyLocked:locks.protectAll === true,inherited:parent.locked,locked,visible,ownVisible:d.visible===true,
+        artboardBounds:bounds(d.artboard && d.artboard.artboardRect),artboard:folder&&!!(d.artboardEnabled||d.artboard&&d.artboard.artboardRect),group:folder,selfLocked,transparencyLocked,fullyLocked:locks.protectAll === true,inherited:parent.locked,locked,visible,ownVisible:d.visible===true,
         fullBounds:bounds(d.boundsNoMask),userMask:!!d.hasUserMask,vectorMask:!!d.hasVectorMask,userMaskEnabled:d.userMaskEnabled,vectorMaskEnabled:d.vectorMaskEnabled,filterMask:!!d.hasFilterMask,
         effects,fxVisible:d.layerFXVisible!==false,appearanceKey:JSON.stringify(effects||null),kind:d.layerKind,hasEffects,hasMask:!!(d.hasUserMask||d.hasVectorMask||d.hasFilterMask),
-        opacity:d.opacity,fillOpacity:d.fillOpacity,blend:d.mode && d.mode._value,
+        opacity:opacity(d.opacity),fillOpacity:opacity(d.fillOpacity),blend:d.mode && d.mode._value,
         links:Array.isArray(d.linkedLayerIDs)?d.linkedLayerIDs:[],linked:!!(d.linkedLayerIDs&&d.linkedLayerIDs.length),clipped,background:!!d.background,bounds:bounds(d.boundsNoEffects || d.bounds),effectBounds:bounds(d.bounds),
         boardBackground:d.artboard&&d.artboard.artboardBackgroundType,
         blankPixels,unknownPixels:!folder&&d.layerKind===1&&!blankPixels&&
           !pixelBounds.some(b=>rules.area(bounds(b))>0),
-        empty:blankPixels && visible && !locked && !parent.unsafe && !(d.linkedLayerIDs&&d.linkedLayerIDs.length) && !clipChain && !d.background &&
+        empty:blankPixels && visible && !locked && !transparencyLocked && !parent.unsafe && !(d.linkedLayerIDs&&d.linkedLayerIDs.length) && !clipChain && !d.background &&
           !d.hasUserMask && !d.hasVectorMask && !d.hasFilterMask && !hasEffects};
       parent.layers.push(record); rows.push(record);
       if (folder) {
@@ -298,13 +305,13 @@ function createActionHost(ps, helpers, apiVersion) {
     }
   }
 
-  async function validateScope(doc, snapshot, requested, shownFrame, manualPending, ctx) {
+  async function validateScope(doc, snapshot, requested, shownFrame, manualPending, ctx, allowFolders=false) {
     snapshot.frame = await selectionBounds(doc,snapshot,ctx);
     if (!rules.sameFrame(snapshot.frame,shownFrame))
       throw staleScope('画布选区已变化，请核对新结果后重试。');
     const approved = new Set(manualPending);
     const allowed = new Set(rules.readRows(snapshot)
-      .filter(row=>!row.disabled && (!row.pending || approved.has(row.id))).map(row=>row.id));
+      .filter(row=>(!row.disabled||allowFolders&&row.group&&!row.artboard&&!row.locked)&&(!row.pending||approved.has(row.id))).map(row=>row.id));
     if (!requested.length || requested.some(id=>!allowed.has(id)))
       throw staleScope('图层清单已变化，请核对图层和锁定状态后重试。');
   }
@@ -334,7 +341,7 @@ function createActionHost(ps, helpers, apiVersion) {
     return edit(id,unique?'批量重命名图层':'修改图层名称',async (before,doc,ctx)=>{
       const ids=rows.map(r=>r.id);
       // An inline edit is allowed on a pending clipping layer even when its checkbox is off.
-      await validateScope(doc,before,ids,frame,unique?approvedPending:ids,ctx);
+      await validateScope(doc,before,ids,frame,unique?approvedPending:ids,ctx,!unique);
       const index=new Map(before.rows.map(r=>[r.id,r]));
       if (new Set(ids).size!==ids.length || rows.some(r=>{
         const live=index.get(r.id);return !live || !selectable(live) || live.name!==r.name;
@@ -359,6 +366,66 @@ function createActionHost(ps, helpers, apiVersion) {
       }};
     });
   }
+  function clipBaseMap(snapshot) {
+    const bases=new Map();
+    for(const container of snapshot.containers){
+      let base=null;
+      for(const row of container.layers.slice().reverse()){
+        if(row.clipped)bases.set(row.id,base);else base=row.id;
+      }
+    }
+    return bases;
+  }
+
+  function moveToFolder(id,layerId,folderId,frame,manualPending,expectedParent) {
+    return edit(id,'移动图层到文件夹',async (before,doc,ctx)=>{
+      await validateScope(doc,before,[layerId,folderId],frame,manualPending,ctx,true);
+      const indexed=new Map(before.rows.map(r=>[r.id,r]));
+      const layer=indexed.get(layerId),folder=indexed.get(folderId);
+      if(!layer||layer.group||!selectable(layer)||!folder||!folder.group||folder.artboard||folder.locked)
+        throw staleScope('图层或目标文件夹已变化，请重试。');
+      if(rules.parentOf(layer)!==expectedParent)throw staleScope('图层已被移动，请重新核对。');
+      if(expectedParent===folderId)return {commands:[],result:false};
+      const board=row=>row.parents.find(k=>indexed.get(k).artboard);
+      if(board(layer)!==board(folder))throw Error('不能拖到另一个画板。');
+      const clips=clipBaseMap(before);
+      const affected=[layer,...layer.parents.map(k=>indexed.get(k)),folder,...folder.parents.map(k=>indexed.get(k))];
+      const bases=new Set(clips.values());
+      if(affected.some(r=>r.linked||clips.has(r.id)||bases.has(r.id)))
+        throw Error('存在剪切或链接依赖，无法单独移动此图层。');
+      const find=(layers,key)=>{
+        for(const item of layers){
+          if(item.id===key)return item;
+          const child=item.layers&&find(item.layers,key);
+          if(child)return child;
+        }
+        return null;
+      };
+      const root=app.activeDocument.layers;
+      const item=root&&find(root,layerId),target=root&&find(root,folderId);
+      const placement=ps.constants&&ps.constants.ElementPlacement&&ps.constants.ElementPlacement.PLACEINSIDE;
+      if(!item||!target||!(placement&&typeof item.move==='function')&&typeof target.addLayers!=='function')
+        throw Error('此 Photoshop 版本无法拖拽移入文件夹。');
+      return {
+        apply:async ()=>{
+          if(placement&&typeof item.move==='function')await item.move(target,placement);
+          else await target.addLayers([item]);
+        },
+        verify(after){
+          const next=new Map(after.rows.map(r=>[r.id,r]));
+          const moved=next.get(layerId);
+          if(!moved||rules.parentOf(moved)!==folderId||next.size!==indexed.size||
+             moved.transparencyLocked!==layer.transparencyLocked||
+             after.rows.some(r=>r.id!==layerId&&(!indexed.has(r.id)||!rules.sameItems(r.parents,indexed.get(r.id).parents)))||
+             !rules.sameItems(after.rows.filter(r=>r.id!==layerId).map(r=>r.id),before.rows.filter(r=>r.id!==layerId).map(r=>r.id))||
+             !rules.sameItems([...clipBaseMap(after)].map(pair=>pair.join(':')),[...clips].map(pair=>pair.join(':'))))
+            throw Error('Photoshop 返回的图层结构与预期不一致，移动已撤回。');
+          return true;
+        }
+      };
+    });
+  }
+
   function lockCommand(target,on) { return {_obj:'set',_target:target,to:{_obj:'layer',layerLocking:{_obj:'layerLocking',protectAll:on}}}; }
   async function setLock(id,groupId,on){
     const target=[Object.assign({_ref:'layer'},ordinal),docRef(id)];
@@ -449,7 +516,7 @@ function createActionHost(ps, helpers, apiVersion) {
       const name=title.trim();
       if(!name||/[\u0000-\u001f\u007f]/.test(name))throw Error('请输入有效组名。');
       await validateScope(doc,before,requested,context.frame,context.manualPending,ctx);
-      const p=engine.plan(before,new Set(requested),context.mode);
+      const p=engine.plan(before,new Set(requested),context.mode,new Set(context.excluded||[]));
       if(p.reason)throw staleScope(p.reason);
       if(p.key!==context.shape)throw staleScope('图层位置、边界或依赖已变化，请核对后重新建组。');
       const original=new Map(before.rows.map(r=>[r.id,r])),D=docRef(id),target=Object.assign({_ref:'layer'},ordinal);
@@ -666,6 +733,6 @@ function createActionHost(ps, helpers, apiVersion) {
       }};
     });
   }
-  return {runCommand,current,documentPath,scanClean,removeClean,trialNested,applyNested,snapshot,activeLayerID,historyState,marqueeStamp,readFrame,selectionBounds,rename,group,pick,setLock,setColor,deleteEmpty,locateGroup};
+  return {runCommand,current,documentPath,scanClean,removeClean,trialNested,applyNested,snapshot,activeLayerID,historyState,marqueeStamp,readFrame,selectionBounds,rename,moveToFolder,group,pick,setLock,setColor,deleteEmpty,locateGroup};
 }
 module.exports = createActionHost;

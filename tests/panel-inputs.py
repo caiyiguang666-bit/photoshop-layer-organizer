@@ -62,7 +62,7 @@ with sync_playwright() as pw:
         errors=[]
         page.on('pageerror',lambda e: errors.append(str(e)))
         page.set_default_timeout(5000)
-        page.add_init_script('window.sources='+json.dumps({'./'+p.name:p.read_text() for p in root.glob('*.js')})+';'+fixture)
+        page.add_init_script('window.sources='+json.dumps({'./'+p.name:p.read_text(encoding='utf-8') for p in root.glob('*.js')})+';'+fixture)
         page.goto((root/'index.html').as_uri())
         page.wait_for_function('window.previews>0')
         def check(n,*keys): page.locator(f'#row-{n} input').click(modifiers=list(keys))
@@ -103,7 +103,7 @@ with sync_playwright() as pw:
         reads=page.evaluate('window.previews')
         click(3);click(5,'Control');expect(group_ids)
         assert page.locator('#focus-label').inner_text()=='layer5'
-        click(70);expect(group_ids);assert page.locator('#focus-label').inner_text()=='layer5'
+        click(70);expect(group_ids);assert page.locator('#focus-label').is_hidden();assert page.locator('#row-70.focus').count()==1
         click(84);assert page.evaluate('window.previews')==reads
         page.locator('#select-ps').click();page.wait_for_function('window.submitted')
         assert page.evaluate('window.submitted')==group_ids

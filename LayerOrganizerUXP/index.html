@@ -1,15 +1,15 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>小葵花插件</title><link rel="stylesheet" href="styles.css"></head>
-<body><div id="panel" data-api-version="2">
-<div class="header"><strong>小葵花插件</strong></div>
-<div id="tabs" role="tablist"><button id="organize-tab" role="tab" aria-selected="true">整理图层</button><button id="clean-tab" role="tab" aria-selected="false">清洁功能</button></div>
+<body><div id="panel" data-xkh-skin="ice" data-api-version="2">
+<div class="header"><strong>小葵花插件</strong><button id="skin" title="切换皮肤">冰蓝</button></div>
+<div id="tabs" role="tablist"><div class="tab-cell"><button id="organize-tab" role="tab" aria-selected="true">整理图层</button><img alt="" class="tab-image" data-tab-icon="layers" src="icons/layers.png"></div><div class="tab-cell"><button id="clean-tab" role="tab" aria-selected="false">清洁</button><img alt="" class="tab-image" data-tab-icon="clean" src="icons/clean.png"></div></div>
 <div id="workspace"><div id="filename"></div><div id="preview-area">
-<div class="preview-bar"><b>勾选预览</b><button id="proof" style="display:none" title="在自动关闭的临时副本中核对原样式">核对原样式</button><button id="fit">适合</button></div>
+<div class="preview-bar"><b>勾选预览</b><button id="proof" style="display:none" title="在自动关闭的临时副本中核对原样式">核对原样式</button><div class="tool-cell"><button id="fit" title="适合" aria-label="适合">适合</button><img class="tool-image" alt="" src="icons/fit.png"></div></div>
 <div id="stage"><img id="resource" draggable="false" alt="勾选资源合成预览"><div id="focus-outline"></div><span id="focus-label"></span><span id="empty-preview" role="status">请先在画布上框选</span><div id="zoom-input" aria-hidden="true"><div id="zoom-track"></div></div></div>
 <div id="preview-state"></div><button id="retry" style="display:none">重新读取</button>
 </div><div id="scroll"><div id="organize">
 <button id="blanks" class="wide"><span id="blank-count"></span><span>›</span></button>
-<div class="head-row"><input type="checkbox" id="all" aria-label="全选"><button id="all-label" class="flat">全选</button><span id="count"></span></div>
+<div class="head-row"><span class="check-slot"><input type="checkbox" id="all" aria-label="全选"><img class="check-image" id="all-image" alt="" src="icons/box-empty-ice.png"></span><button id="all-label" class="flat">全选</button><span id="count"></span></div>
 <div id="rows"></div>
 <div id="created"></div>
 </div>
@@ -20,7 +20,7 @@
 <label class="field">起始代号<input id="code" type="text" value="01"></label>
 <div class="name-head"><b>原名称</b><b>新名称</b></div><div id="drafts"></div>
 </div></div>
-<div class="footer"><div id="status" role="status"></div><div id="main-actions" class="actions"><button id="select-ps">在 PS 中选中</button><button id="rename-many">批量命名</button><button id="create">创建分组</button></div><div id="batch-actions" class="actions" style="display:none"><button id="cancel-batch">取消</button><button id="apply" class="primary">应用命名</button></div></div>
+<div class="footer"><div id="status" role="status"></div><div id="main-actions" class="actions"><div class="tool-cell"><button id="select-ps" title="在 PS 中选中" aria-label="在 PS 中选中">在 PS 中选中</button><img class="tool-image" alt="" src="icons/locate.png"></div><div class="tool-cell"><button id="rename-many" title="批量命名" aria-label="批量命名">批量命名</button><img class="tool-image" alt="" src="icons/rename.png"></div><div class="tool-cell"><button id="create" title="创建分组" aria-label="创建分组">创建分组</button><img class="tool-image" alt="" src="icons/group-add.png"></div></div><div id="batch-actions" class="actions" style="display:none"><button id="cancel-batch">取消</button><button id="apply" class="primary">应用命名</button></div></div>
 </div><div id="clean-page" style="display:none"><div id="clean-scroll"><div class="clean-head"><strong>当前文档</strong><span id="clean-doc"></span></div><button id="scan-clean" class="primary wide">检查当前文档</button><div id="clean-result"></div><div id="clean-status" role="status"></div></div></div>
 <div id="inline-options" style="display:none"></div>
 <div id="veil" style="display:none"><div id="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">

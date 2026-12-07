@@ -46,6 +46,11 @@ def build(output_dir):
     expected.update(f"icons/{name}{scale}.png" for name in ("panel-dark", "panel-light", "plugin") for scale in ("", "@2x"))
     expected.update(f"icons/clean-{name}.png" for name in ("empty", "folders", "nested", "meta"))
     expected.update(f"icons/{name}.png" for name in ("folder", "lock-open", "lock-closed", "caret-open", "caret-closed"))
+    icons = ('layers','clean','fit','box-empty','box-check','box-partial','folder','caret-open','caret-closed',
+             'lock-open','lock-closed','lock-transparency','layer-image','layer-text','layer-effects','locate','rename','group-add','drag')
+    expected.update(f"icons/{name}.png" for name in icons)
+    expected.update(f"icons/{name}-{skin}.png" for name in ('box-empty','box-check','box-partial','layers','clean')
+                    for skin in ('ice','amber','mist'))
     if set(files) != expected:
         raise ValueError("安装文件列表不完整。")
 

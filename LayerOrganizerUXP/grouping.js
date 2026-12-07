@@ -7,7 +7,7 @@ function styled(r){
     (r.blend&&!['passThrough','normal'].includes(r.blend))||r.blend==='normal'&&r.group||
     r.opacity!==undefined&&r.opacity<255||r.fillOpacity!==undefined&&r.fillOpacity<255);
 }
-function plan(s,checks,mode='loose'){
+function plan(s,checks,mode='loose',excluded=new Set()){
   const index=new Map(s.rows.map(r=>[r.id,r]));
   const selected=s.rows.filter(r=>checks.has(r.id));
   const common=selected.length?selected[0].parents.filter((id,i)=>selected.every(r=>r.parents[i]===id)):[];
@@ -24,9 +24,15 @@ function plan(s,checks,mode='loose'){
   const ids=roots.map(r=>r.id),chosen=new Set(ids),copy=mode==='copy';
   const p={ids,requested:selected.map(r=>r.id),mode,groups:groups.map(r=>r.id),reason:'',shells:[],mattes:[],retained:[],edges:[],mask:null,parent:scope,anchor:null,advanced:false,gaps:false};
   const reject=reason=>Object.assign(p,{reason});
+  if(mode==='whole'){
+    const pickedGroups=new Set(groups.map(r=>r.id));
+    p.extra=s.rows.filter(r=>!r.group&&!checks.has(r.id)&&r.parents.some(id=>pickedGroups.has(id))).map(r=>r.id);
+    const conflict=p.extra.find(id=>excluded.has(id));
+    if(conflict!==undefined)return reject('整组加入会带入已排除的「'+index.get(conflict).name+'」，请重新勾选或改用资源打组。');
+  }
   if(mode==='loose'&&!ids.length&&new Set(selected.filter(r=>!r.group).map(parent)).size>1)
-    return reject('勾选的散层跨父级，请收窄到同一父级，或明确选择整组加入或复制到新组。');
-  if(!ids.length)return reject(groups.length?'此范围只有已有组或组内资源，可选择整组加入或复制到新组。':'请先勾选要整理的资源。');
+    return reject('勾选的散层跨父级，请收窄到同一父级，或选择「保留文件夹打组」。');
+  if(!ids.length)return reject(groups.length?'此范围只有已有组或组内资源，可选择「保留文件夹打组」。':'请先勾选要整理的资源。');
   const locked=s.rows.find(r=>(chosen.has(r.id)||r.parents.some(k=>chosen.has(k)))&&(r.locked||r.background||r.artboard));
   if(locked)return reject('「'+locked.name+'」受保护，请检查锁定状态或所在画板。');
   const board=r=>r.parents.find(k=>index.get(k).artboard);

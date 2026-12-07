@@ -120,7 +120,7 @@ async function channels(plan,get,wanted){
   }
   return {color,masks};
 }
-function paint(plan,tiles,canvas){
+function paint(plan,tiles,canvas,applyOpacity=true){
   const {rgba,width,height,box,stepX,stepY}=canvas,{color,masks}=tiles,b=plan.box;
   const x0=Math.max(0,Math.floor((b.left-box.left)/stepX)),x1=Math.min(width,Math.ceil((b.right-box.left)/stepX));
   const y0=Math.max(0,Math.floor((b.top-box.top)/stepY)),y1=Math.min(height,Math.ceil((b.bottom-box.top)/stepY));
@@ -134,6 +134,7 @@ function paint(plan,tiles,canvas){
       const j=at(mask,dx,dy);if(j<0){a=0;break;}
       if(mask.components!==3)a*=mask.data[j+mask.components-1]/255;
     }
+    if(applyOpacity)a*=(plan.focus.opacity??255)*(plan.focus.fillOpacity??255)/(255*255);
     if(!a)continue;
     if(!canvas.frame.alphaAt||canvas.frame.alphaAt(dx,dy)>0){
       if(!extent)extent={left:x,top:y,right:x+1,bottom:y+1};
@@ -220,7 +221,7 @@ function overlayNative(tile,canvas,exclude){
 }
 module.exports=function focusReader(imaging){
   let prior,index;
-  return async function read(source,subject,wanted,proof){
+  return async function read(source,subject,wanted,proof,forceProof=false){
     if(!wanted()||!source.frame||!subject)return null;
     const canRead=imaging&&typeof imaging.getPixels==='function';
     if(!canRead&&!proof)throw Error('此版本未提供只读图层预览。');
@@ -257,33 +258,48 @@ module.exports=function focusReader(imaging){
     const width=Math.max(1,Math.ceil(spanX*scale)),height=Math.max(1,Math.ceil(spanY*scale));
     const rgba=new Uint8Array(width*height*4),stepX=spanX/width,stepY=spanY/height;
     const locations=new Map(),canvas={rgba,width,height,box,stepX,stepY,frame:source.frame};
-    let rendered=null,proofPicture=null;
-    if(proof&&wanted()){
-      const proofResult=await proof(rows,box,width,height,canRead?((id,state)=>tileFrom(imaging,id,null,box,null,state)):null);
-      if(!wanted()||!proofResult)return null;
-      rendered=proofResult.tile;proofPicture=proofResult.picture;
-      if(!rendered&&!proofPicture)return null;
-    }else if(native&&wanted()){
-      try{rendered=await current.get(null,box);}catch(_){/* Keep the isolated fallback on older hosts. */}
+    let rendered=null,proofPicture=null,isolated=false,proofError='';
+    const needsComposite=rows.some(r=>styled(r)||r.parents.some(id=>styled(current.byId.get(id))));
+    if(native&&wanted()&&!forceProof&&canRead){
+      try{rendered=await current.get(null,box);}catch(_){/* Try the native duplicate or the thumbnail fallback. */}
       if(!wanted())return null;
     }
-    const exact=!!proofPicture||rendered&&(proof||!native.overlap.length);
+    if(proof&&wanted()&&(forceProof||(!rendered||native.overlap.length)&&(needsComposite||!canRead))){
+      try{
+        const out=await proof(rows,box,width,height,canRead?((id,state)=>tileFrom(imaging,id,null,box,null,state)):null);
+        if(!wanted())return null;
+        if(out&&(out.tile||out.picture)){
+          rendered=out.tile;proofPicture=out.picture;isolated=true;
+        }else if(forceProof)return null;
+      }catch(error){
+        if(forceProof)throw error;
+        proofError=error.message||String(error);
+      }
+    }
+    const exact=isolated||!!(rendered&&!native.overlap.length);
+    if(!canRead&&!exact)throw Error(proofError||'此版本未提供只读图层预览。');
     const track=(r,extent)=>{
       if(!extent)return;
       locations.set(r.id,extent);
       for(const id of r.parents)locations.set(id,combine(locations.get(id),extent));
     };
     if(!exact){
-      const styleById=new Map();
-      for(const id of ancestors){const r=current.byId.get(id);if(r&&r.hasEffects)styleById.set(id,fx.effects(r));}
+      const compositedGroups=new Map();
+      for(const id of ancestors){
+        const row=current.byId.get(id);
+        if(!row)continue;
+        const styles=fx.effects(row);
+        if(styles.length||(row.opacity??255)<255||(row.fillOpacity??255)<255)compositedGroups.set(id,{row,styles});
+      }
       const stack=[];
       const target=()=>stack.length?stack[stack.length-1].canvas:canvas;
       function exitGroup(){
-        const group=stack.pop();fx.composite(group.canvas.rgba,target(),styleById.get(group.id));
+        const group=stack.pop(),{row,styles}=compositedGroups.get(group.id);
+        fx.composite(group.canvas.rgba,target(),styles,row.opacity,row.fillOpacity);
       }
       for(let i=plans.length-1;i>=0;i--){
         if(!wanted())return null;
-        const plan=plans[i],path=plan.focus.parents.filter(id=>styleById.has(id)&&styleById.get(id).length);
+        const plan=plans[i],path=plan.focus.parents.filter(id=>compositedGroups.has(id));
         let depth=0;
         while(depth<stack.length&&depth<path.length&&stack[depth].id===path[depth])depth++;
         while(stack.length>depth)exitGroup();
@@ -295,11 +311,11 @@ module.exports=function focusReader(imaging){
           const styles=fx.effects(plan.focus),dest=target();
           if(styles.length){
             const plane={...canvas,rgba:new Uint8Array(rgba.length)};
-            const ink=paint(plan,tiles,plane),raw=plan.focus.bounds;
+            const ink=paint(plan,tiles,plane,false),raw=plan.focus.bounds;
             // Some hosts already return a styled layer. Do not grow its outline again.
             const baked=ink&&area(raw)&&(box.left+(ink.left+.5)*stepX<raw.left||box.top+(ink.top+.5)*stepY<raw.top||
               box.left+(ink.right-.5)*stepX>raw.right||box.top+(ink.bottom-.5)*stepY>raw.bottom);
-            track(plan.focus,ink);fx.composite(plane.rgba,dest,baked?[]:styles);
+            track(plan.focus,ink);fx.composite(plane.rgba,dest,baked?[]:styles,plan.focus.opacity,plan.focus.fillOpacity);
           }else track(plan.focus,paint(plan,tiles,dest));
           approximate=approximate||[...plan.chain,...plan.clipping].some(styled);
         }catch(e){if(!multi)throw e;failed.push(plan.focus.name);}
@@ -308,7 +324,7 @@ module.exports=function focusReader(imaging){
       while(stack.length)exitGroup();
     }
     if(rendered||proofPicture){
-      if(rendered)overlayNative(rendered,canvas,proof?[]:native.overlap);
+      if(rendered)overlayNative(rendered,canvas,isolated?[]:native.overlap);
       if(exact)failed.length=0;
       for(const r of rows){
         if(locations.has(r.id))continue;
@@ -331,7 +347,8 @@ module.exports=function focusReader(imaging){
     if(failed.length){result.note=failed.length+' 层无法预览'+(approximate?' · 部分样式近似':'');result.detail=failed.join('、');}
     else if(approximate)result.note='部分样式近似，外观以画布为准';
     result.approximate=approximate||!!failed.length;
-    if(proof)result.note='Photoshop 原样式';
+    if(isolated)result.note='Photoshop 原样式';
+    if(proofError)result.detail=[result.detail,proofError].filter(Boolean).join(' · ');
     return result;
   };
 };

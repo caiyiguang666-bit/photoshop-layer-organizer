@@ -5,11 +5,12 @@ function effects(row){
   const descriptor=row.effects;
   if(!descriptor||row.fxVisible===false)return [];
   const result=[],scale=number(descriptor.scale,100)/100;
-  for(const [key,kind] of [['dropShadow','shadow'],['frameFX','stroke']]){
+  for(const [key,kind] of [['dropShadow','shadow'],['frameFX','stroke'],['solidFill','overlay']]){
     const multi=descriptor[key+'Multi'];
     const entries=Array.isArray(multi)?multi:[descriptor[key]];
     for(const e of entries){
       if(!e||e.enabled===false||e.present===false||e.paintType&&e.paintType._value!=='solidColor')continue;
+      if(kind==='overlay'&&e.mode&&e.mode._value!=='normal')continue;
       const c=e.color;
       if(!c||!Number.isFinite(c.red)||!Number.isFinite(c.blue)||!Number.isFinite(number(c.green,c.grain)))continue;
       result.push({kind,color:[c.red,number(c.green,c.grain),c.blue],opacity:number(e.opacity,100)/100,
@@ -57,8 +58,10 @@ function blurAxis(input,w,h,r,vertical){
   }
   return out;
 }
-function composite(source,canvas,styles){
+function composite(source,canvas,styles,opacity=255,fillOpacity=255){
+  if(opacity===0)return;
   const {rgba,width:w,height:h,stepX,stepY}=canvas;
+  const out=opacity===255?rgba:new Uint8Array(rgba.length);
   const alpha=Uint8Array.from({length:w*h},(_,i)=>source[i*4+3]);
   const unit=(stepX+stepY)/2;let fromInk,fromClear;
   const distance=inside=>inside?(fromInk||(fromInk=distances(alpha,w,h,true))):(fromClear||(fromClear=distances(alpha,w,h,false)));
@@ -71,10 +74,21 @@ function composite(source,canvas,styles){
     if(r)for(let pass=0;pass<3;pass++)mask=blurAxis(blurAxis(mask,w,h,r,false),w,h,r,true);
     for(let y=0;y<h;y++)for(let x=0;x<w;x++){
       const sx=x-dx,sy=y-dy;
-      if(sx>=0&&sx<w&&sy>=0&&sy<h)over(rgba,(y*w+x)*4,e.color,mask[sy*w+sx]*e.opacity);
+      if(sx>=0&&sx<w&&sy>=0&&sy<h)over(out,(y*w+x)*4,e.color,mask[sy*w+sx]*e.opacity);
     }
   }
-  for(let k=0;k<source.length;k+=4)if(source[k+3])over(rgba,k,source.subarray(k,k+3),source[k+3]);
+  const overlays=styles.filter(s=>s.kind==='overlay');
+  for(let k=0;k<source.length;k+=4){
+    const a=source[k+3];
+    if(!a)continue;
+    if(!overlays.length){
+      over(out,k,source.subarray(k,k+3),a*fillOpacity/255);
+      continue;
+    }
+    const ink=new Uint8Array([source[k],source[k+1],source[k+2],fillOpacity]);
+    for(const e of overlays)over(ink,0,e.color,255*e.opacity);
+    over(out,k,ink,a*ink[3]/255);
+  }
   for(const e of styles.filter(s=>s.kind==='stroke'&&s.size>0)){
     const size=e.size/unit,inner=e.position==='insetFrame'?size:e.position==='centeredFrame'?size/2:0,outer=size-inner;
     const outside=outer>0?distance(true):null,inside=inner>0?distance(false):null;
@@ -82,8 +96,11 @@ function composite(source,canvas,styles){
       const a=alpha[i]/255;
       const coverage=(outside?(1-a)*Math.max(0,Math.min(1,outer+.5-outside[i])):0)+
         (inside?a*Math.max(0,Math.min(1,inner+.5-inside[i])):0);
-      over(rgba,i*4,e.color,255*e.opacity*coverage);
+      over(out,i*4,e.color,255*e.opacity*coverage);
     }
+  }
+  if(out!==rgba)for(let k=0;k<out.length;k+=4){
+    if(out[k+3])over(rgba,k,out.subarray(k,k+3),out[k+3]*opacity/255);
   }
 }
 module.exports={effects,composite};

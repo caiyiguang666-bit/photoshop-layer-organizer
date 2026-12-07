@@ -99,6 +99,10 @@ async function run(major,chosen,fail){
 async function protect(major,mode){
   const m=fixture(major),before=await m.api.snapshot(m.doc),original=JSON.stringify(m.by(10)),chosen=[350,31,32,33];
   const p=grouping.plan(before,new Set(chosen),mode);assert.equal(p.reason,'');assert.deepEqual(p.groups,[10]);
+  if(mode==='whole'){
+    assert(p.extra.includes(254));
+    assert.match(grouping.plan(before,new Set(chosen),mode,new Set([254])).reason,/已排除/);
+  }
   assert.deepEqual(p.ids,mode==='whole'?[10,31,32,33]:[31,32,33]);
   const result=await m.api.group(77,chosen,'玩家信息',false,{mode,frame:rect(),manualPending:[],shape:p.key,color:'red'});
   assert.deepEqual(m.by(result.id).kids.map(r=>r.id),p.ids);

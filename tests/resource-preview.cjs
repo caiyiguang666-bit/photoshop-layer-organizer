@@ -79,6 +79,15 @@ async function oldMarquee(){
   await assert.rejects(host.selectionBounds(hostDoc,doc),/只读/);
 }
 async function styledPreview(){
+  const unit=rect(0,0,1,1);
+  const parent=row(14,'半透明组',unit,{group:true,opacity:128});
+  const children=[row(15,'上层',unit,{parents:[14]}),row(16,'下层',unit,{parents:[14]})];
+  const sample={id:4,width:1,height:1,frame:unit,rows:[parent,...children]};
+  const reader50=focusReader({getPixels:async()=>({sourceBounds:unit,imageData:imageData(unit,()=>[12,24,36,255])})});
+  const group50=await reader50(sample,children,()=>true);
+  assert.equal(pixelsFrom(group50)[4],128,'overlapping children share one group opacity');
+  const painted=await reader50(sample,children,()=>true,async()=>({tile:{box:unit,width:1,height:1,components:4,data:new Uint8Array([33,66,99,128])}}));
+  assert.deepEqual([...pixelsFrom(painted).subarray(1,5)],[33,66,99,128],'native isolation supplies styled and translucent pixels');
   const ink=rect(3,3,7,7),outer=rect(0,0,10,10);
   const shape=row(3,'名牌',ink,{effectBounds:outer,hasEffects:true,effects:{
     frameFX:{style:{_value:'outsetFrame'},size:{_value:2},color:{red:198,grain:142,blue:70}},
