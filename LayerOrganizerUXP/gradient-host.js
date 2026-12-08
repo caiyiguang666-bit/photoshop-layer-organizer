@@ -22,8 +22,8 @@ module.exports=function gradientHost(ps,storage,imaging) {
     const scale=Math.min(1,144/Math.max(doc.width,doc.height));
     return {width:Math.max(1,Math.round(doc.width*scale)),height:Math.max(1,Math.round(doc.height*scale))};
   }
-  async function legacySample(doc,ctx,folder) {
-    const original=doc.id, duplicate=await doc.duplicate('小葵花-参考图取色');
+  async function legacySample(doc,ctx,tempFolder) {
+    const original=doc.id, duplicate=await doc.duplicate('小葵花-参考图取色',true);
     if (!duplicate || duplicate.id===original) throw Error('无法创建临时取色副本。');
     try {
       if(ctx.hostControl.registerAutoCloseDocument) await ctx.hostControl.registerAutoCloseDocument(duplicate.id);
@@ -34,7 +34,7 @@ module.exports=function gradientHost(ps,storage,imaging) {
         await duplicate.convertProfile('sRGB IEC61966-2.1',ps.constants.Intent.RELATIVECOLORIMETRIC,true,false);
       }
       if(duplicate.bitsPerChannel!==ps.constants.BitsPerChannelType.EIGHT) duplicate.bitsPerChannel=ps.constants.BitsPerChannelType.EIGHT;
-      const png=await folder.createFile('sample-'+duplicate.id+'.png');
+      const png=await (await tempFolder()).createFile('sample-'+duplicate.id+'.png');
       try {
         await duplicate.saveAs.png(png,{},true);
         const upng=require('./gradient-libs/upng.js').default;
@@ -44,7 +44,7 @@ module.exports=function gradientHost(ps,storage,imaging) {
       } finally {await png.delete();}
     } finally {await duplicate.closeWithoutSaving();}
   }
-  async function sample(doc,ctx,folder) {
+  async function sample(doc,ctx,tempFolder) {
     if (imaging && typeof imaging.getPixels==='function') {
       let imageData,bytes;
       try {
@@ -67,7 +67,7 @@ module.exports=function gradientHost(ps,storage,imaging) {
       } catch(e) {if(ctx.isCancelled || String(e.message).includes('全部透明')) throw e;}
       finally {if(imageData) imageData.dispose();}
     }
-    return legacySample(doc,ctx,folder);
+    return legacySample(doc,ctx,tempFolder);
   }
   // Only close files opened by this import. A reference opened by an OS drop remains a user document.
   async function generate(targetID,source,ctx,valid) {
@@ -76,27 +76,37 @@ module.exports=function gradientHost(ps,storage,imaging) {
     if(!target || now.id!==(entry?targetID:source.id)) throw Error('活动文档已切换，请回到目标 PSD 后重新导入。');
     const refName=entry?entry.name:now.name;
     if(!supported(refName)) throw Error('请选择一张 PNG 或 JPEG 图片。');
-    const folder=await (await fs.getTemporaryFolder()).createFolder('xkh-gmap-'+Date.now()+'-'+Math.random().toString(36).slice(2));
-    let own,copy,palette;
+    let folder,own,copy,palette;
+    async function tempFolder(){
+      if(!folder)folder=await (await fs.getTemporaryFolder()).createFolder('xkh-gmap-'+Date.now()+'-'+Math.random().toString(36).slice(2));
+      return folder;
+    }
     try {
-      try {
-        let doc;
-        if(entry) {
-          await entry.copyTo(folder);
-          copy=await folder.getEntry(entry.name);
+      let doc;
+      if(entry){
+        // Photoshop may return an existing, edited document when the file is already open.
+        // In that case sample an independent copy of the chosen on-disk file.
+        const mayBeOpen=Array.from(ps.app.documents).some(d=>String(d.title||d.name||'').toLowerCase()===entry.name.toLowerCase());
+        if(!mayBeOpen)doc=await ps.app.open(entry);
+        if(!doc||now.ids.includes(doc.id)){
+          const dir=await tempFolder();
+          copy=await entry.copyTo(dir);
+          if(!copy||typeof copy.delete!=='function')copy=await dir.getEntry(entry.name);
           doc=await ps.app.open(copy);
-          if(!doc || now.ids.includes(doc.id)) throw Error('未能独立打开参考图。');
-          own=doc;
-          if(ctx.hostControl.registerAutoCloseDocument) await ctx.hostControl.registerAutoCloseDocument(own.id);
-        } else {doc=get(source.id);}
-        if(!doc || doc.id===targetID) throw Error('参考图与目标文档必须分别打开。');
-        palette=await sample(doc,ctx,folder);
-      } finally {
-        try {if(own && get(own.id)) await own.closeWithoutSaving();}
-        finally {if(copy) await copy.delete();}
+        }
+        if(!doc||now.ids.includes(doc.id))throw Error('未能独立打开参考图。');
+        own=doc;
+        if(ctx.hostControl.registerAutoCloseDocument)await ctx.hostControl.registerAutoCloseDocument(own.id);
+      }else doc=get(source.id);
+      if(!doc||doc.id===targetID)throw Error('参考图与目标文档必须分别打开。');
+      palette=await sample(doc,ctx,tempFolder);
+    }finally{
+      try{
+        try{if(own&&get(own.id))await own.closeWithoutSaving();}
+        finally{if(copy)await copy.delete();}
+      }finally{
+        try{if(folder)await folder.delete();}finally{if(get(targetID))await activate(targetID);}
       }
-    } finally {
-      try {await folder.delete();} finally {if(get(targetID)) await activate(targetID);}
     }
     if(ctx.isCancelled || !valid()) throw Error('已取消生成。');
     const {stops,thumbnail}=palette;

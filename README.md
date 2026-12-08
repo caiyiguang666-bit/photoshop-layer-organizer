@@ -2,6 +2,14 @@
 
 用于 Adobe Photoshop 的图层整理工具。按选框筛选图层，建组后快速定位，并对选中图层批量命名。
 
+## v0.18.2 暂存空间优化 · Photoshop 2022 及以上验收版
+
+[下载 v0.18.2 增效工具（CCX）](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/raw/refs/heads/main/packages/XiaoKuiHua-v0.18.2-PS2022plus.ccx) · [源码与测试](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/tree/design-v0.18.2)
+
+原样预览可直接读取已确认属于所选图层的画布区域。渐变映射本地导入按需创建临时文件，旧版取色使用合成副本。同一文档历史状态下再次核对同一嵌套时复用核对结果。需隔离重叠内容或首次核对嵌套时仍可能复制文档。
+
+安装包已解包进行模拟宿主回归测试。Windows Photoshop 2023 实际暂存盘峰值待测。
+
 ## v0.18.1 交互优化验收版 · Photoshop 2022 及以上
 
 [下载小葵花插件 v0.18.1（.ccx）](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/raw/refs/heads/main/packages/XiaoKuiHua-v0.18.1-PS2022plus.ccx) · [本版源码和回归测试](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/tree/design-v0.18.1)

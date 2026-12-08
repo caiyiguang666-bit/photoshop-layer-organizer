@@ -741,10 +741,14 @@ function createActionHost(ps, helpers, apiVersion) {
   }
   let proven=null;
   async function trialNested(id,k,stamp){
-    proven=null;
     return runCommand('在临时副本核对嵌套',async ctx=>{
       const doc=await checkDoc(id),s=await snapshot(doc);assertStamp(s,stamp);clean.inspectNested(s,k);
       if(!ctx||typeof doc.duplicate!=='function'||!helpers.signature)throw Error('此版本无法在副本中核对并原子撤销。');
+      let historyID;
+      try{historyID=(await historyState(id)).id;}catch(_){/* Hosts without a history ID must run the trial again. */}
+      if(proven&&Number.isInteger(historyID)&&proven.historyID===historyID&&
+         proven.id===id&&proven.k===k&&proven.stamp===stamp)return true;
+      proven=null;
       const position=s.rows.findIndex(r=>r.id===k);let verifiedImage;
       const tmp=await doc.duplicate('小葵花-嵌套核对');
       if(!tmp||tmp.id===id)throw Error('未取得独立副本。');
@@ -756,7 +760,7 @@ function createActionHost(ps, helpers, apiVersion) {
         verifiedImage=prior;await moveNested(tmp,base,row.id);
         if(!equalImage(prior,await helpers.signature(tmp)))throw Error('预演前后画布不一致。');
       }finally{await tmp.closeWithoutSaving();}
-      assertStamp(await snapshot(await checkDoc(id)),stamp);proven={id,k,stamp,image:verifiedImage};return true;
+      assertStamp(await snapshot(await checkDoc(id)),stamp);proven={id,k,stamp,historyID,image:verifiedImage};return true;
     });
   }
   async function applyNested(id,k,stamp){

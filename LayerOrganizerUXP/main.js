@@ -32,8 +32,8 @@ function createPhotoshopHost(photoshop) {
       if(Number.isInteger(doc.historyStateID)&&(await actions.historyState(doc.id)).id!==doc.historyStateID){
         const error=Error('文档已编辑，正在刷新预览。');error.code='STALE_PREVIEW';throw error;
       }
-      const proof=exact?(rows,box,width,height,readPixels)=>require('./native-proof.js')(
-        photoshop,actions,storage,ctx,doc,rows,box,width,height,readPixels,valid):null;
+      const proof=exact?(rows,box,width,height,readPixels,cleanComposite)=>require('./native-proof.js')(
+        photoshop,actions,storage,ctx,doc,rows,box,width,height,readPixels,valid,cleanComposite):null;
       const result=await preview(doc,subject,valid,proof,exact);
       return await current()?result:null;
     });

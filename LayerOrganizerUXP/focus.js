@@ -171,15 +171,15 @@ const visualBounds=r=>area(r.effectBounds)?r.effectBounds:r.bounds;
 
 // Only borrow Photoshop's rendered pixels where no unchecked visible content
 // can affect them. An adjustment without local bounds can affect its whole scope.
-function nativeRegion(source,index,rows,box){
+function nativeRegion(source,index,rows,box,strict=false){
   if(!box||!Number.isInteger(source.historyStateID)||rows.some(r=>!r.visible))return null;
   const picked=new Set(rows.map(r=>r.id)),parents=new Set(),partial=new Set();
   for(const r of rows)for(const id of r.parents)parents.add(id);
-  if(!source.visibility&&!rows.some(r=>styled(r)||r.parents.some(id=>styled(index.byId.get(id)))))return null;
+  if(!strict&&!source.visibility&&!rows.some(r=>styled(r)||r.parents.some(id=>styled(index.byId.get(id)))))return null;
   if(source.rows.some(r=>r.artboard))return null; // Artboard backdrop may itself contribute color.
   const blocked=[];
   for(const r of source.rows){
-    if(!r.visible||r.group||r.empty||picked.has(r.id)||source.visibility?.get(r.id)==='hidden')continue;
+    if(!r.visible||r.group||r.empty||picked.has(r.id)||(!strict&&source.visibility?.get(r.id)==='hidden'))continue;
     let b=visualBounds(r);
     if(!area(b)&&r.clipped&&index.bases.get(r.id))b=visualBounds(index.bases.get(r.id));
     if(!area(b))b=source.frame;
@@ -252,7 +252,7 @@ module.exports=function focusReader(imaging){
         }
       }
     }
-    const native=nativeRegion(source,current,rows,box);
+    const native=nativeRegion(source,current,rows,box,forceProof);
     if(native)box=native.box;
     if(!box){if(failed.length)throw Error('无法读取：'+failed.join('、'));return null;}
     const spanX=box.right-box.left,spanY=box.bottom-box.top,scale=Math.min(1,limit/Math.max(spanX,spanY));
@@ -261,13 +261,14 @@ module.exports=function focusReader(imaging){
     const locations=new Map(),canvas={rgba,width,height,box,stepX,stepY,frame:source.frame};
     let rendered=null,proofPicture=null,isolated=false,proofError='';
     const needsComposite=rows.some(r=>styled(r)||r.parents.some(id=>styled(current.byId.get(id))));
-    if(native&&wanted()&&!forceProof&&canRead){
+    const cleanComposite=!!native&&!native.overlap.length;
+    if(native&&wanted()&&(!forceProof||cleanComposite)&&canRead){
       try{rendered=await current.get(null,box);}catch(_){/* Try the native duplicate or the thumbnail fallback. */}
       if(!wanted())return null;
     }
-    if(proof&&wanted()&&(forceProof||(!rendered||native.overlap.length)&&(needsComposite||!canRead))){
+    if(proof&&wanted()&&!(cleanComposite&&rendered)&&(forceProof||needsComposite||!canRead)){
       try{
-        const out=await proof(rows,box,width,height,canRead?((id,state)=>tileFrom(imaging,id,null,box,null,state)):null);
+        const out=await proof(rows,box,width,height,canRead?((id,state)=>tileFrom(imaging,id,null,box,null,state)):null,cleanComposite);
         if(!wanted())return null;
         if(out&&(out.tile||out.picture)){
           rendered=out.tile;proofPicture=out.picture;isolated=true;
@@ -348,7 +349,7 @@ module.exports=function focusReader(imaging){
     if(failed.length){result.note=failed.length+' 层无法预览'+(approximate?' · 部分样式近似':'');result.detail=failed.join('、');}
     else if(approximate)result.note='部分样式近似，外观以画布为准';
     result.approximate=approximate||!!failed.length;
-    if(isolated)result.note='Photoshop 原样式';
+    if(isolated||forceProof&&exact)result.note='Photoshop 原样式';
     if(proofError)result.detail=[result.detail,proofError].filter(Boolean).join(' · ');
     return result;
   };
