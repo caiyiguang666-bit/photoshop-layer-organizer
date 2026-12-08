@@ -2,6 +2,14 @@
 
 用于 Adobe Photoshop 的图层整理工具。按选框筛选图层，建组后快速定位，并对选中图层批量命名。
 
+## v0.18.0 渐变映射测试版 · Windows Photoshop 2022 及以上
+
+[下载 v0.18.0 Windows 测试包](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/raw/refs/heads/main/packages/Photoshop-Layer-Organizer-v0.18.0-PS2022plus-Windows.zip)
+
+完整解压后双击 `Install-Windows.cmd`。看到 `INSTALLED 0.18.0` 后，保存文档并重启 Photoshop。打开「增效工具 → 小葵花插件」，第三个页签是「渐变映射」。选择目标 PSD 后，可用「本地导入」选择 PNG 或 JPEG，生成可编辑的渐变映射调整层。
+
+如 Photoshop 系统信息已显示「小葵花插件 (已载入) 0.18.0.0」，本机已载入这个版本。下方保留先前的 v0.17.7 框选验收包。
+
 ## v0.17.7 框选漏选修正 · Windows Photoshop 2022 及以上验收版
 
 框选会排除关闭可见性的图层、隐藏组的子层和已确认被完全遮挡的资源。宿主无法读取像素或无法确认遮挡时，保留达到选区覆盖条件的图层，并显示「遮挡未确认」。可通过复选框调整名单。
