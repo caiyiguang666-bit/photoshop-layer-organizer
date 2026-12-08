@@ -1,0 +1,96 @@
+// Photoshop's scripting host is ExtendScript (ES3).
+function executableVersion(file) {
+    // Read the Windows executable's version resource, without starting the other Photoshop.
+    if (!file.open("r")) return "";
+    try {
+        file.encoding = "BINARY";
+        function bytes(pos, size) {
+            if (pos < 0 || size < 0 || pos + size > file.length || !file.seek(pos, 0)) throw Error("range");
+            var s = file.read(size);
+            if (s.length !== size) throw Error("short read");
+            return s;
+        }
+        function word(s, i) { return s.charCodeAt(i) + 256 * s.charCodeAt(i + 1); }
+        function number(s, i) { return word(s, i) + 65536 * word(s, i + 2); }
+        var dos = bytes(0, 64);
+        if (dos.substr(0, 2) !== "MZ") return "";
+        var pe = number(dos, 60), header = bytes(pe, 24), count = word(header, 6);
+        if (header.substr(0, 4) !== "PE\x00\x00" || count > 96) return "";
+        var optionalSize = word(header, 20), optional = bytes(pe + 24, optionalSize);
+        var magic = word(optional, 0), dirs = magic === 523 ? 112 : magic === 267 ? 96 : 0;
+        if (!dirs || optionalSize < dirs + 24) return "";
+        var resourceRva = number(optional, dirs + 16), resourceSize = number(optional, dirs + 20);
+        if (!resourceRva || !resourceSize) return "";
+        var sections = bytes(pe + 24 + optionalSize, count * 40);
+        function offset(rva, size) {
+            for (var i = 0; i < sections.length; i += 40) {
+                var delta = rva - number(sections, i + 12);
+                if (delta >= 0 && delta + size <= number(sections, i + 16)) return number(sections, i + 20) + delta;
+            }
+            throw Error("section");
+        }
+        function resource(at, size) {
+            if (at < 0 || at + size > resourceSize) throw Error("resource");
+            return bytes(offset(resourceRva + at, size), size);
+        }
+        function child(at, id, directory) {
+            var h = resource(at, 16), n = word(h, 12) + word(h, 14);
+            var entries = resource(at + 16, n * 8);
+            for (var j = 0; j < entries.length; j += 8) {
+                var dest = number(entries, j + 4);
+                if ((id === null || number(entries, j) === id) && (dest >= 2147483648) === directory)
+                    return dest % 2147483648;
+            }
+            throw Error("entry");
+        }
+        var leaf = child(child(child(0, 16, true), null, true), null, false);
+        var info = resource(leaf, 16), len = Math.min(128, number(info, 4));
+        var v = bytes(offset(number(info, 0), len), len), key = "VS_VERSION_INFO";
+        if (len < 92 || word(v, 2) < 52 || word(v, 36) !== 0) return "";
+        for (var k = 0; k < key.length; k++) if (word(v, 6 + 2 * k) !== key.charCodeAt(k)) return "";
+        if (number(v, 40) !== 0xFEEF04BD) return "";
+        return word(v, 50) + "." + word(v, 48) + "." + word(v, 54);
+    } catch (ignored) { return ""; } finally { file.close(); }
+}
+
+function discovery() {
+    var installations = [], seen = {}, scanned = {};
+    function record(file, hint, current) {
+        if (!file || !file.exists || !/^photoshop\.exe$/i.test(file.name)) return;
+        var key = "exe:" + file.fsName.replace(/\//g, "\\").toLowerCase();
+        var existing = seen[key];
+        if (existing && existing.version) return;
+        var version = current ? String(app.version) : executableVersion(file) || hint || "";
+        if (existing) { existing.version = version; return; }
+        var item = { path: file.fsName, version: version, current: !!current };
+        seen[key] = item; installations.push(item);
+    }
+    function scan(dir) {
+        if (!dir || !dir.exists) return;
+        record(new File(dir.fullName + "/Photoshop.exe"));
+        var key = "dir:" + dir.fsName.toLowerCase();
+        if (scanned[key]) return;
+        scanned[key] = true;
+        var list;
+        try { list = dir.getFiles(); } catch (ignored) { return; }
+        for (var i = 0; i < list.length; i++)
+            if (list[i] instanceof Folder) record(new File(list[i].fullName + "/Photoshop.exe"));
+    }
+    record(new File(app.path.fullName + "/Photoshop.exe"), app.version, true);
+    try {
+        var targets = BridgeTalk.getTargets(-999);
+        for (var i = 0; i < targets.length; i++) {
+            var match = /^photoshop-(\d+(?:\.\d+)*)(?:$|[-_])/i.exec(targets[i]);
+            if (!match) continue;
+            try { var path = BridgeTalk.getAppPath(targets[i]); if (path) record(new File(path), match[1]); }
+            catch (ignoredPath) {}
+        }
+    } catch (ignoredBridge) {}
+    scan(app.path.parent);
+    var keys = ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"];
+    for (var j = 0; j < keys.length; j++) {
+        var base = $.getenv(keys[j]);
+        if (base) scan(new Folder(new Folder(base).fullName + "/Adobe"));
+    }
+    return {items: installations, scan: scan};
+}

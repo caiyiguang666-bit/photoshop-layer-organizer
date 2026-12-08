@@ -2,6 +2,14 @@
 
 用于 Adobe Photoshop 的图层整理工具。按选框筛选图层，建组后快速定位，并对选中图层批量命名。
 
+## Windows 自动搜寻 Photoshop 安装路径
+
+[下载多版本自动识别安装器（ZIP）](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/raw/refs/heads/main/packages/XiaoKuiHua-AutoDetect-Windows.zip)
+
+解压后，在 Photoshop 的「文件 → 脚本 → 浏览」打开 `XiaoKuiHua-AutoDetect-Windows.jsx`。安装器列出检测到的 Photoshop 版本、Photoshop.exe 路径和当前运行版本。自定义目录漏检时可点「补充查找目录…」。核对后点「安装检测到的版本」，完成后保存文档并重启 Photoshop。
+
+PS 2021 安装 v0.17.4 兼容包；PS 2022 和 2023 共用 v0.18.2。多版本共存与非 C 盘安装已做模拟测试，Windows 实机验收待完成。
+
 ## v0.18.2 暂存空间优化 · Photoshop 2022 及以上验收版
 
 [下载 v0.18.2 增效工具（CCX）](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/raw/refs/heads/main/packages/XiaoKuiHua-v0.18.2-PS2022plus.ccx) · [源码与测试](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/tree/design-v0.18.2)

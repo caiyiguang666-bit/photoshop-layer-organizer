@@ -1,0 +1,168 @@
+#target photoshop
+// Self-contained multi-version installer for Windows Photoshop.
+(function () {
+    var packages = __PACKAGES__;
+    __DISCOVERY__
+    var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    function decode(parts) {
+        var out = [], c, i, j, a, b, d, e;
+        for (i = 0; i < parts.length; i++) {
+            c = parts[i];
+            var block = "";
+            for (j = 0; j < c.length; j += 4) {
+                a = alphabet.indexOf(c.charAt(j)); b = alphabet.indexOf(c.charAt(j+1));
+                d = alphabet.indexOf(c.charAt(j+2)); e = alphabet.indexOf(c.charAt(j+3));
+                block += String.fromCharCode((a << 2) | (b >> 4));
+                if (d >= 0) block += String.fromCharCode(((b & 15) << 4) | (d >> 2));
+                if (e >= 0) block += String.fromCharCode(((d & 3) << 6) | e);
+            }
+            out.push(block);
+        }
+        return out.join("");
+    }
+    function ensure(dir) {
+        if (dir.exists) return;
+        ensure(dir.parent);
+        if (dir.create()) createdDirs.push(dir.fullName);
+        else if (!dir.exists) throw Error("无法创建目录：" + dir.fsName);
+    }
+    function read(file, binary) {
+        if (!file.open("r")) throw Error("无法读取：" + file.fsName);
+        try {
+            if (binary) { file.encoding = "BINARY"; if (!file.seek(0, 0)) throw Error("读取定位失败：" + file.fsName); }
+            else file.encoding = "UTF-8";
+            var data = file.read();
+            if (file.error) throw Error(file.error + " " + file.fsName);
+            return data;
+        } finally { file.close(); }
+    }
+    function write(file, bytes) {
+        file.encoding = "BINARY";
+        if (!file.open("w")) throw Error("无法写入：" + file.fsName);
+        try {
+            if (!file.write(bytes)) throw Error("写入失败：" + file.fsName);
+        } finally { file.close(); }
+        if (read(file, true) !== bytes) throw Error("文件校验失败：" + file.fsName);
+    }
+    // Extract only root-level string fields, including in a compact manifest.
+    function field(text, key) {
+        var tokens = /"(?:\\.|[^"\\])*"|[{}\[\]:]/g, depth = 0, match, token;
+        while ((match = tokens.exec(text)) !== null) {
+            token = match[0];
+            if (token === "{" || token === "[") depth++;
+            else if (token === "}" || token === "]") depth--;
+            else if (depth === 1 && token === '"' + key + '"') {
+                var pair = /^\s*:\s*"([^"\\]*)"/.exec(text.substring(tokens.lastIndex));
+                if (pair) return pair[1];
+            }
+        }
+        return "";
+    }
+    function newer(old, version) {
+        if (!/^\d+\.\d+\.\d+$/.test(old)) throw Error("已有版本号无法识别，请先核对：" + old);
+        var a = old.split("."), b = version.split(".");
+        for (var i = 0; i < 3; i++) if (+a[i] !== +b[i]) return +a[i] > +b[i];
+        return false;
+    }
+    function packageFor(version) {
+        var major = parseInt(version, 10);
+        if (major === 22) return packages.legacy;
+        if (major >= 23) return packages.modern;
+        return null;
+    }
+    function describe(item) {
+        var major = parseInt(item.version, 10), pack = packageFor(item.version);
+        var year = major >= 22 && major <= 24 ? " " + (major + 1999) : "";
+        return "Photoshop" + year + "  (" + (item.version || "版本未识别") + ")" +
+            (item.current ? "  · 当前运行" : "") + "  →  " + (pack ? "小葵花 " + pack.version : "跳过") +
+            "\n" + item.path;
+    }
+    function review(found) {
+        var w = new Window("dialog", "小葵花 · 自动识别 Photoshop");
+        w.orientation = "column"; w.alignChildren = "fill";
+        w.add("statictext", undefined, "检测到的 Windows Photoshop 及对应插件");
+        var list = w.add("edittext", undefined, "", { multiline: true, readonly: true, scrolling: true });
+        list.preferredSize = [535, 192];
+        w.add("statictext", undefined, "2022 与 2023 共用一份插件。2021 使用独立兼容版。");
+        var bar = w.add("group"), add = bar.add("button", undefined, "补充查找目录…");
+        bar.add("button", undefined, "取消", {name:"cancel"});
+        var ok = bar.add("button", undefined, "安装检测到的版本", {name:"ok"});
+        function refresh() {
+            var lines = [], count = 0;
+            for (var i = 0; i < found.items.length; i++) {
+                lines.push(describe(found.items[i]));
+                if (packageFor(found.items[i].version)) count++;
+            }
+            list.text = lines.length ? lines.join("\n\n") : "请选择 Photoshop 安装文件夹或它的上一级目录。";
+            ok.enabled = count > 0;
+        }
+        add.onClick = function () {
+            var folder = Folder.selectDialog("选择 Photoshop 安装文件夹，或包含多个版本的上一级目录");
+            if (folder) { found.scan(folder); refresh(); }
+        };
+        refresh();
+        return w.show() === 1;
+    }
+    function destination(pack, base, entries) {
+        var target = new Folder(base.fullName + "/" + pack.folder), matches = [];
+        for (var i = 0; i < entries.length; i++) {
+            if (!(entries[i] instanceof Folder)) continue;
+            var m = new File(entries[i].fullName + "/manifest.json");
+            if (m.exists && field(read(m, false), "id") === pack.id) matches.push(entries[i]);
+        }
+        if (matches.length > 1) throw Error("发现多个相同插件 ID 的目录：" + pack.id);
+        if (matches.length === 1) target = matches[0];
+        var manifest = new File(target.fullName + "/manifest.json");
+        if (target.exists && !manifest.exists && target.getFiles().length) throw Error("目标目录含有其他文件：" + target.fsName);
+        if (manifest.exists) {
+            var content = read(manifest, false);
+            if (field(content, "id") !== pack.id) throw Error("目标目录属于其他插件：" + target.fsName);
+            if (newer(field(content, "version"), pack.version)) return null;
+        }
+        return target;
+    }
+    var modified = [], createdDirs = [], rollbackErrors = [];
+    try {
+        if (!/windows/i.test($.os)) throw Error("请在 Windows Photoshop 中运行。");
+        var found = discovery();
+        if (!review(found)) return;
+        var base = new Folder(Folder.userData.fullName + "/Adobe/UXP/Plugins/External");
+        var entries = base.exists ? base.getFiles() : [], plans = [], seen = {}, result = [];
+        for (var i = 0; i < found.items.length; i++) {
+            var pkg = packageFor(found.items[i].version);
+            if (!pkg || seen[pkg.id]) continue;
+            seen[pkg.id] = true;
+            var target = destination(pkg, base, entries);
+            if (target) plans.push({pkg:pkg, target:target});
+            else result.push("已保留较新版本 · " + pkg.label);
+        }
+        for (var j = 0; j < plans.length; j++) {
+            var plan = plans[j], files = plan.pkg.files, changed = 0;
+            for (var k = 0; k < files.length; k++) {
+                var item = files[k], file = new File(plan.target.fullName + "/" + item[0]);
+                var payload = decode(item[2]);
+                if (payload.length !== item[1]) throw Error("安装文件不完整：" + item[0]);
+                var previous = file.exists ? read(file, true) : null;
+                if (previous === payload) continue;
+                ensure(file.parent);
+                modified.push([file.fullName, previous]);
+                write(file, payload); changed++;
+            }
+            result.push(plan.pkg.label + " · v" + plan.pkg.version + (changed ? " · 安装完成" : " · 已是此版本"));
+        }
+        alert(result.join("\n") + "\n\n保存文档并重启需要使用的 Photoshop，打开「增效工具 → 小葵花插件」。");
+    } catch (error) {
+        for (var n = modified.length - 1; n >= 0; n--) {
+            var restore = new File(modified[n][0]);
+            try {
+                if (modified[n][1] !== null) write(restore, modified[n][1]);
+                else if (restore.exists && !restore.remove()) throw Error("移除失败");
+            } catch (ignored) { rollbackErrors.push(restore.fsName); }
+        }
+        for (var q = createdDirs.length - 1; q >= 0; q--) {
+            var dir = new Folder(createdDirs[q]);
+            try { if (dir.exists && !dir.getFiles().length) dir.remove(); } catch (ignoredDir) {}
+        }
+        alert("安装未完成。\n" + error.message + (rollbackErrors.length ? "\n需核对的文件：\n" + rollbackErrors.join("\n") : ""));
+    }
+}());
