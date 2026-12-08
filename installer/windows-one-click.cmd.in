@@ -1,0 +1,80 @@
+@if (@X)==(@Y) @end /*
+@echo off
+setlocal
+set "XKH_INSTALL_FILE=%~f0"
+echo XiaoKuiHua - looking for Photoshop on local drives. Please keep this window open.
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$all=[IO.File]::ReadAllText($env:XKH_INSTALL_FILE); $parts=[regex]::Split($all,'(?m)^@@XKH_(?:PS|JS|LEGACY|MODERN|END)@@\r?$'); if($parts.Length -ne 6){throw 'Incomplete installer'}; & ([scriptblock]::Create($parts[1]))"
+set "XKH_RESULT=%errorlevel%"
+if not "%XKH_RESULT%"=="0" pause
+exit /b %XKH_RESULT%
+@@XKH_PS@@
+$ErrorActionPreference = 'Stop'
+$code = 1
+$held = $false
+$stage = $null
+$env:XKH_UPIA = $null
+$mutex = [Threading.Mutex]::new($false, ('Local\XiaoKuiHua-Install-' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value))
+try {
+    try { $held = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held = $true }
+    if (!$held) { throw 'XiaoKuiHua installation is already running.' }
+    Add-Type -AssemblyName System.IO.Compression
+    $suffix = 'Adobe\Adobe Desktop Common\RemoteComponents\UPI\UnifiedPluginInstallerAgent\UnifiedPluginInstallerAgent.exe'
+    foreach ($common in @($env:CommonProgramW6432, $env:CommonProgramFiles, ${env:CommonProgramFiles(x86)})) {
+        if (!$common) { continue }
+        $candidate = Join-Path $common $suffix
+        if ([IO.File]::Exists($candidate)) {
+            $env:XKH_UPIA = $candidate
+            $stage = Join-Path ([IO.Path]::GetTempPath()) ('XiaoKuiHua-' + [guid]::NewGuid())
+            [void][IO.Directory]::CreateDirectory($stage)
+            $env:XKH_LEGACY = Join-Path $stage 'XiaoKuiHua-PS2021.ccx'
+            $env:XKH_MODERN = Join-Path $stage 'XiaoKuiHua-PS2022plus.ccx'
+            break
+        }
+    }
+    function Send-Package($encoded, $expected, $family) {
+        $zip = [Convert]::FromBase64String($encoded)
+        $hash = [Security.Cryptography.SHA256]::Create()
+        try { $actual = [BitConverter]::ToString($hash.ComputeHash($zip)).Replace('-', '').ToLowerInvariant() } finally { $hash.Dispose() }
+        if ($actual -ne $expected) { throw 'Package integrity verification failed.' }
+        if ($env:XKH_UPIA) {
+            $dest = if ($family -eq 'legacy') { $env:XKH_LEGACY } else { $env:XKH_MODERN }
+            [IO.File]::WriteAllBytes($dest, $zip)
+        }
+        $source = [IO.MemoryStream]::new($zip, $false)
+        try {
+            $archive = [IO.Compression.ZipArchive]::new($source, [IO.Compression.ZipArchiveMode]::Read)
+            try {
+                $ordered = @($archive.Entries | Where-Object { $_.FullName -cne 'manifest.json' }) + @($archive.Entries | Where-Object { $_.FullName -ceq 'manifest.json' })
+                foreach ($entry in $ordered) {
+                    $stream = $entry.Open()
+                    $buffer = [IO.MemoryStream]::new()
+                    try {
+                        $stream.CopyTo($buffer)
+                        $family + '|' + $entry.FullName + '|' + [string]$buffer.Length + '|' + [Convert]::ToBase64String($buffer.ToArray())
+                    } finally { $buffer.Dispose(); $stream.Dispose() }
+                }
+            } finally { $archive.Dispose() }
+        } finally { $source.Dispose() }
+    }
+    $runner = Join-Path $env:SystemRoot 'System32\cscript.exe'
+    & {
+        Send-Package $parts[3] '@LEGACY_HASH@' 'legacy'
+        Send-Package $parts[4] '@MODERN_HASH@' 'modern'
+        'END'
+    } | & $runner //nologo //E:JScript $env:XKH_INSTALL_FILE
+    $code = $LASTEXITCODE
+} catch { [Console]::Error.WriteLine($_.Exception.Message) } finally {
+    if ($stage -and [IO.Directory]::Exists($stage)) { Remove-Item -LiteralPath $stage -Recurse -Force }
+    if ($held) { $mutex.ReleaseMutex() }; $mutex.Dispose()
+}
+exit $code
+@@XKH_JS@@
+*/
+@PROGRAM@
+/*
+@@XKH_LEGACY@@
+@LEGACY_DATA@
+@@XKH_MODERN@@
+@MODERN_DATA@
+@@XKH_END@@
+*/

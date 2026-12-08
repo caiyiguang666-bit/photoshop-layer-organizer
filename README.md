@@ -2,6 +2,16 @@
 
 用于 Adobe Photoshop 的图层整理工具。按选框筛选图层，建组后快速定位，并对选中图层批量命名。
 
+## Windows 一键安装（Photoshop 2021 及以上）
+
+[下载单文件安装器 Install-XiaoKuiHua-Windows.cmd](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/raw/refs/heads/main/packages/Install-XiaoKuiHua-Windows.cmd)
+
+下载后双击，等待窗口显示结果。安装器从 Windows 注册记录、快捷方式、正在运行的进程和本机磁盘查找 Photoshop.exe。自定义深层目录和同一年版的不同副本按完整路径列出。磁盘文件较多时查找可能需要几分钟。
+
+PS 2021 使用 v0.17.4，PS 2022 和 2023 共用 v0.18.2。检测到两类宿主时分别安装两包。同一账户下通过 Adobe 安装代理注册，缺少代理且没有受管插件索引时写入用户 UXP 目录。已打开的 Photoshop 请保存作品并重新启动，从「增效工具 → 小葵花插件」打开。
+
+已用三块模拟磁盘、四个安装目录（含两个同版副本）复测识别、版本匹配和安装异常。Windows Photoshop 实机菜单载入待验证。
+
 ## Windows 自动搜寻 Photoshop 安装路径
 
 [下载多版本自动识别安装器（ZIP）](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/raw/refs/heads/main/packages/XiaoKuiHua-AutoDetect-Windows.zip)
