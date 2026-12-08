@@ -17,7 +17,7 @@ function createActionHost(ps, helpers, apiVersion) {
   const docRef = id => ({ _ref: 'document', _id: id });
   const layerRef = id => ({ _ref: 'layer', _id: id });
   const props = ['color','layerID','linkedLayerIDs','name','layerSection','layerKind','visible','background','group','layerLocking',
-    'bounds','boundsNoEffects','boundsNoMask','hasUserMask','hasVectorMask','userMaskEnabled','vectorMaskEnabled','hasFilterMask','layerEffects','layerFXVisible','mode','opacity','fillOpacity','artboardEnabled','artboard'];
+    'blendOptions','blendRange','knockout','bounds','boundsNoEffects','boundsNoMask','hasUserMask','hasVectorMask','userMaskEnabled','vectorMaskEnabled','hasFilterMask','layerEffects','layerFXVisible','mode','opacity','fillOpacity','artboardEnabled','artboard'];
   const rules = require('./model.js');
   function staleScope(message){const error=new Error(message);error.code='STALE_SCOPE';return error;}
   async function current() {
@@ -51,6 +51,15 @@ function createActionHost(ps, helpers, apiVersion) {
       if (!Number.isFinite(box[key])) return null;
     }
     return box;
+  }
+  function customBlend(d){
+    const options=d.blendOptions||{},ranges=d.blendRange||options.blendRange;
+    const knockout=d.knockout||options.knockout;
+    if(knockout&&!['none','knockoutNone'].includes(knockout._value||knockout))return true;
+    if(!ranges)return false;
+    if(!Array.isArray(ranges))return true;
+    return ranges.some(r=>['srcBlackMin','srcBlackMax','destBlackMin','destBlackMax'].some(k=>r[k]!=null&&r[k]!==0)||
+      ['srcWhiteMin','srcWhiteMax','destWhiteMin','destWhiteMax','desaturate'].some(k=>r[k]!=null&&r[k]!==255));
   }
   function opacity(value) {
     const amount=typeof value==='number'?value:value&&value._value;
@@ -131,7 +140,7 @@ function createActionHost(ps, helpers, apiVersion) {
       const record = {id:d.layerID,name:d.name,color:d.color&&d.color._value||'none',path:path.join(' / '),parents:parent.parents,depth:stack.length-1,
         artboardBounds:bounds(d.artboard && d.artboard.artboardRect),artboard:folder&&!!(d.artboardEnabled||d.artboard&&d.artboard.artboardRect),group:folder,selfLocked,transparencyLocked,fullyLocked:locks.protectAll === true,inherited:parent.locked,locked,visible,ownVisible:d.visible===true,
         fullBounds:bounds(d.boundsNoMask),userMask:!!d.hasUserMask,vectorMask:!!d.hasVectorMask,userMaskEnabled:d.userMaskEnabled,vectorMaskEnabled:d.vectorMaskEnabled,filterMask:!!d.hasFilterMask,
-        effects,fxVisible:d.layerFXVisible!==false,appearanceKey:JSON.stringify(effects||null),kind:d.layerKind,hasEffects,hasMask:!!(d.hasUserMask||d.hasVectorMask||d.hasFilterMask),
+        advancedBlend:customBlend(d),effects,fxVisible:d.layerFXVisible!==false,appearanceKey:JSON.stringify(effects||null),kind:d.layerKind,hasEffects,hasMask:!!(d.hasUserMask||d.hasVectorMask||d.hasFilterMask),
         opacity:opacity(d.opacity),fillOpacity:opacity(d.fillOpacity),blend:d.mode && d.mode._value,
         links:Array.isArray(d.linkedLayerIDs)?d.linkedLayerIDs:[],linked:!!(d.linkedLayerIDs&&d.linkedLayerIDs.length),clipped,background:!!d.background,bounds:bounds(d.boundsNoEffects || d.bounds),effectBounds:bounds(d.bounds),
         boardBackground:d.artboard&&d.artboard.artboardBackgroundType,
@@ -297,6 +306,12 @@ function createActionHost(ps, helpers, apiVersion) {
     await checkDoc(doc.id);
     return measured;
   }
+  async function frameVisibility(doc,data,ctx){
+    data.frame=await selectionBounds(doc,data,ctx);
+    let imaging=helpers.imaging;
+    if(!imaging)try{imaging=ps.imaging||ps.imaging_beta;}catch(_){}
+    data.visibility=await require('./visibility.js').inspect(data,imaging,ctx);
+  }
   // Keep one host scope for the entire scan, including all asynchronous mask reads.
   // Write operations already have their own scope and call selectionBounds directly.
   function readFrame(doc){
@@ -305,7 +320,7 @@ function createActionHost(ps, helpers, apiVersion) {
       let sampledHistory;
       try{sampledHistory=(await historyState(doc.id)).id;}catch(_){/* Per-layer reads remain available. */}
       const fresh=await snapshot(doc);
-      fresh.frame=await selectionBounds(doc,fresh,ctx);
+      await frameVisibility(doc,fresh,ctx);
       if(ctx&&ctx.isCancelled)throw Error('已取消读取画布框选。');
       fresh.marqueeStamp=await marqueeStamp(doc);
       if(stamp!==fresh.marqueeStamp)return null;
@@ -328,7 +343,7 @@ function createActionHost(ps, helpers, apiVersion) {
   }
 
   async function validateScope(doc, snapshot, requested, shownFrame, manualPending, ctx, allowFolders=false) {
-    snapshot.frame = await selectionBounds(doc,snapshot,ctx);
+    await frameVisibility(doc,snapshot,ctx);
     if (!rules.sameFrame(snapshot.frame,shownFrame))
       throw staleScope('画布选区已变化，请核对新结果后重试。');
     const approved = new Set(manualPending);
@@ -502,7 +517,7 @@ function createActionHost(ps, helpers, apiVersion) {
   }
   function deleteEmpty(id,rows,shownFrame) {
     return edit(id,'删除勾选的空白图层', async (before,doc,ctx) => {
-      before.frame=await selectionBounds(doc,before,ctx);
+      await frameVisibility(doc,before,ctx);
       if (!rules.sameFrame(before.frame,shownFrame)) throw new Error('画布选区已变化，请重新读取。');
       const live=new Map(rules.relatedEmpties(before,rules.readRows(before)).map(r=>[r.id,r]));
       for (const row of rows) {

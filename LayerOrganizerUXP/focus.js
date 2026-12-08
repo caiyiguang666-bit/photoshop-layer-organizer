@@ -158,7 +158,8 @@ function leaves(source,index,selected){
     }
     for(const id of index.listedParents)groups.delete(id);
   }
-  return source.rows.filter(r=>!r.group&&!r.artboard&&!r.empty&&!r.inherited&&!r.selfLocked&&
+  const hidden=require('./model.js').hiddenLayers(source.rows);
+  return source.rows.filter(r=>!hidden.has(r.id)&&source.visibility?.get(r.id)!=='hidden'&&!r.group&&!r.artboard&&!r.empty&&!r.inherited&&!r.selfLocked&&
     (picked.has(r.id)||(r.visible&&!r.locked&&r.parents.some(id=>groups.has(id))))).map(r=>picked.get(r.id)||r);
 }
 function styled(r){
@@ -174,11 +175,11 @@ function nativeRegion(source,index,rows,box){
   if(!box||!Number.isInteger(source.historyStateID)||rows.some(r=>!r.visible))return null;
   const picked=new Set(rows.map(r=>r.id)),parents=new Set(),partial=new Set();
   for(const r of rows)for(const id of r.parents)parents.add(id);
-  if(!rows.some(r=>styled(r)||r.parents.some(id=>styled(index.byId.get(id)))))return null;
+  if(!source.visibility&&!rows.some(r=>styled(r)||r.parents.some(id=>styled(index.byId.get(id)))))return null;
   if(source.rows.some(r=>r.artboard))return null; // Artboard backdrop may itself contribute color.
   const blocked=[];
   for(const r of source.rows){
-    if(!r.visible||r.group||r.empty||picked.has(r.id))continue;
+    if(!r.visible||r.group||r.empty||picked.has(r.id)||source.visibility?.get(r.id)==='hidden')continue;
     let b=visualBounds(r);
     if(!area(b)&&r.clipped&&index.bases.get(r.id))b=visualBounds(index.bases.get(r.id));
     if(!area(b))b=source.frame;
@@ -352,3 +353,5 @@ module.exports=function focusReader(imaging){
     return result;
   };
 };
+
+module.exports.tileFrom=tileFrom;

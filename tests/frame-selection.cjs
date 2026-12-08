@@ -92,14 +92,14 @@ async function checkUxp(major) {
   assert.deepEqual(rules.groupPlan(snap,new Set([396,395,394])).ids,[396,395,394]);
   assert.equal(rules.groupPlan(snap,new Set([396,395,394])).reason,'');
   failBatch=true;
-  await assert.rejects(host.pick(doc.id,ids,region),/interrupted/);
+  await assert.rejects(host.pick(doc.id,ids,region,ids),/interrupted/);
   assert.deepEqual(selected,[3]);
   batches.length=0;
-  assert.equal(await host.pick(doc.id,ids,region),513);
+  assert.equal(await host.pick(doc.id,ids,region,ids),513);
   assert.deepEqual(selected,ids);
   assert.ok(batches.length>1 && batches.reduce((n,k)=>n+k,0)===513);
   await assert.rejects(host.pick(doc.id,[396,394],region),/清单已变化/);
-  await host.pick(doc.id,[396,394],region,[396]);
+  await host.pick(doc.id,[396,394],region,[396,394]);
   assert.deepEqual(selected,[396,394]);
   const oldFrame=region;region=box(101,120);
   await assert.rejects(host.pick(doc.id,ids,oldFrame),/选区已变化/);

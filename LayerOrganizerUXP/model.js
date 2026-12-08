@@ -69,22 +69,43 @@ function parentOf(r) {
 function sameFrame(a,b) {
   return !!a && !!b && ['left','top','right','bottom'].every(k=>a[k]===b[k]) && a.maskKey===b.maskKey;
 }
+// Resolve clipping bases before filtering so a hidden base never binds its clips to the next layer.
+function hiddenLayers(rows){
+  const by=new Map(rows.map(r=>[r.id,r])),bases=new Map(),next=new Map(),hidden=new Set(),known=new Map();
+  for(let i=rows.length-1;i>=0;i--){
+    const r=rows[i],parent=parentOf(r);
+    if(r.clipped)bases.set(r.id,next.get(parent));else next.set(parent,r);
+  }
+  function invisible(r){
+    if(!r)return false;
+    if(known.has(r.id))return known.get(r.id);
+    const off=r.visible===false||r.ownVisible===false||r.opacity===0||
+      (!r.group&&r.fillOpacity===0&&!(r.hasEffects&&r.fxVisible!==false))||
+      invisible(by.get(parentOf(r)))||invisible(bases.get(r.id));
+    known.set(r.id,off);return off;
+  }
+  for(const r of rows)if(invisible(r))hidden.add(r.id);
+  return hidden;
+}
 function readRows(snapshot, coverage=coversParts) {
   if (!area(snapshot.frame)) return [];
+  const hidden=hiddenLayers(snapshot.rows);
   const bases=new Map(), ancestors=new Set(), result=[],visibleParts=surfaces(snapshot);
   for (let i=snapshot.rows.length-1;i>=0;i--) {
     const row=snapshot.rows[i], parent=parentOf(row);
     const raw=area(row.effectBounds) ? row.effectBounds : row.bounds;
     const base=row.clipped ? bases.get(parent) : null;
+    if (!row.clipped) bases.set(parent,{id:row.id,bounds:raw});
+    const visibility=snapshot.visibility&&snapshot.visibility.get(row.id);
+    if (hidden.has(row.id)||visibility==='hidden')continue;
     const parts=visibleParts(row,base?intersection(raw,base.bounds):raw);
     const effective=parts.reduce(combine,null);
-    const pending=!!(row.clipped && !area(raw) && base && coverage(snapshot.frame,visibleParts(row,base.bounds)));
-    if (!row.clipped) bases.set(parent,{id:row.id,bounds:raw});
+    const pending=visibility==='review'||!!(row.clipped && !area(raw) && base && coverage(snapshot.frame,visibleParts(row,base.bounds)));
     const hit=!row.artboard && coverage(snapshot.frame,parts);
     if (!hit && !pending && !ancestors.has(row.id)) continue;
     for (const id of row.parents) ancestors.add(id);
     const contextOnly=!hit && !pending;
-    result.push(Object.assign({},row,{effective,pending,contextOnly,
+    result.push(Object.assign({},row,{effective,pending,contextOnly,visibility,
       disabled:contextOnly || row.inherited || row.selfLocked,baseId:base ? base.id : null}));
   }
   return result.reverse();
@@ -116,4 +137,4 @@ function relatedEmpties(snapshot,hits) {
 }
 
 const groupPlan=require('./grouping.js').plan;
-module.exports={area,intersection,rectKey,covers,coversParts,surfaces,combine,sameItems,readRows,groupPlan,parentOf,sameFrame,relatedEmpties};
+module.exports={hiddenLayers,area,intersection,rectKey,covers,coversParts,surfaces,combine,sameItems,readRows,groupPlan,parentOf,sameFrame,relatedEmpties};

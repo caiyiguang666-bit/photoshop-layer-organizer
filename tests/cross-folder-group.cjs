@@ -84,7 +84,7 @@ async function run(major,chosen,fail){
   const m=fixture(major,fail),before=await m.api.snapshot(m.doc),initial=JSON.stringify(m.tree());
   const p=grouping.plan(before,new Set(chosen),'copy');assert.equal(p.reason,'');assert(p.mask);
   assert.deepEqual(p.mattes,chosen.includes(254)?[]:[254]);
-  const send=()=>m.api.group(77,chosen,'草稚京',true,{frame:rect(),manualPending:[],shape:p.key,mode:'copy',color:'blue'});
+  const send=()=>m.api.group(77,chosen,'草稚京',true,{frame:rect(),manualPending:chosen,shape:p.key,mode:'copy',color:'blue'});
   if(fail){await assert.rejects(send,/合成发生变化/);assert.equal(JSON.stringify(m.tree()),initial);assert.deepEqual(m.region(),rect());return;}
   const g=await send(),root=m.by(g.id);assert(root.locked&&root.hidden);assert.equal(root.color,'blue');
   assert.deepEqual(root.maskBox,{left:0,top:0,right:35,bottom:10});
@@ -104,7 +104,7 @@ async function protect(major,mode){
     assert.match(grouping.plan(before,new Set(chosen),mode,new Set([254])).reason,/已排除/);
   }
   assert.deepEqual(p.ids,mode==='whole'?[10,31,32,33]:[31,32,33]);
-  const result=await m.api.group(77,chosen,'玩家信息',false,{mode,frame:rect(),manualPending:[],shape:p.key,color:'red'});
+  const result=await m.api.group(77,chosen,'玩家信息',false,{mode,frame:rect(),manualPending:chosen,shape:p.key,color:'red'});
   assert.deepEqual(m.by(result.id).kids.map(r=>r.id),p.ids);
   assert.equal(JSON.stringify(m.by(10)),original);if(mode==='loose')assert.equal(m.tree()[0].id,10);
   await m.api.setColor(77,result.id,'grain','red');assert.equal(m.by(result.id).color,'grain');
@@ -113,7 +113,7 @@ async function protect(major,mode){
 async function copyFolder(major){
   const m=fixture(major),before=await m.api.snapshot(m.doc),original=JSON.stringify(m.tree());
   const chosen=[20],p=grouping.plan(before,new Set(chosen),'copy');
-  const result=await m.api.group(77,chosen,'装饰副本',false,{mode:'copy',frame:rect(),manualPending:[],shape:p.key});
+  const result=await m.api.group(77,chosen,'装饰副本',false,{mode:'copy',frame:rect(),manualPending:chosen,shape:p.key});
   const folder=m.by(result.id);assert(folder.hidden);assert.deepEqual(folder.kids[0].kids.map(r=>r.name),['星星','云']);
   assert(folder.kids[0].kids.every(r=>r.id!==246&&r.id!==45));
   assert.equal(JSON.stringify(m.tree().filter(r=>r.id!==folder.id)),original);
@@ -144,12 +144,12 @@ async function dragAndRename(major){
   await m.api.rename(77,[{id:31,name:'玩家名字',nextName:'角色名称'}],false,rect(),[]);
   await m.api.rename(77,[{id:10,name:'角色效果',nextName:'活动界面'}],false,rect(),[]);
   assert.equal(m.by(31).name,'角色名称');assert.equal(m.by(10).name,'活动界面');
-  await assert.rejects(m.api.moveToFolder(77,350,20,rect(),[],10),/剪切或链接/);
+  await assert.rejects(m.api.moveToFolder(77,350,20,rect(),[350],10),/剪切或链接/);
   folder.locked=true;
-  await assert.rejects(m.api.moveToFolder(77,31,20,rect(),[],null),/目标文件夹/);
+  await assert.rejects(m.api.moveToFolder(77,31,20,rect(),[31],null),/目标文件夹/);
   folder.locked=false;
-  await assert.rejects(m.api.moveToFolder(77,31,20,rect(),[],10),/已被移动/);
-  assert.equal(await m.api.moveToFolder(77,31,20,rect(),[],null),true);
+  await assert.rejects(m.api.moveToFolder(77,31,20,rect(),[31],10),/已被移动/);
+  assert.equal(await m.api.moveToFolder(77,31,20,rect(),[31],null),true);
   assert.deepEqual(folder.kids.map(r=>r.id),[31]);assert.equal(m.by(31).name,'角色名称');
 }
 (async()=>{for(const major of [22,24]){

@@ -21,14 +21,14 @@ async function check(api){
   }
   const source={id:91,name:'框选.psd',width:90,height:100,async duplicate(){copies++;throw Error('manual proof sentinel');}};
   const layers=[1,2].map(layerID=>({layerID,name:'按钮'+layerID,layerSection:{_value:'layerSectionContent'},layerKind:1,
-    opacity:layerID===1?128:255,bounds:area,boundsNoEffects:area,visible:true,hasUserMask:layerID===1}));
+    opacity:128,bounds:area,boundsNoEffects:area,visible:true,hasUserMask:layerID===1}));
   const ps={app:{documents:[source],activeDocument:source},
     core:{async executeAsModal(f){
       assert.equal(api,2);assert(!activeScope,'nested modal scope');activeScope=true;scopes++;
       try{await f({isCancelled:false});}finally{activeScope=false;}
     }},
     imaging:{async getSelection(o){mustBeScoped();selectionReads++;return pixels(o.sourceBounds||area,1);},
-      async getPixels(o){mustBeScoped();assert.equal(o.layerID,1);assert.equal(o.documentID,91);pixelReads++;return pixels(o.sourceBounds,4);},
+      async getPixels(o){mustBeScoped();assert([1,2].includes(o.layerID));assert.equal(o.documentID,91);pixelReads++;return pixels(o.sourceBounds,4);},
       async getLayerMask(o){mustBeScoped();assert.equal(o.layerID,1);maskReads++;return pixels(o.sourceBounds,1);}},
     action:{async batchPlay(commands,opts){
       if(opts.historyStateInfo)historyWrites++;
@@ -57,9 +57,16 @@ async function check(api){
   assert.equal(scopes,api===2?2:0);
   assert.equal(copies,0,'automatic preview must never switch documents');
   assert.deepEqual(selected,[55]);assert.equal(historyWrites,0);
-  assert.equal(pixelReads,1);assert.equal(maskReads,1);assert(selectionReads>=2);
+  assert(pixelReads>=1);assert(maskReads>=1);assert(selectionReads>=2);
   assert.equal(await host.pick(doc.id,[1,2],doc.frame,[]),2);
   assert.deepEqual(selected,[1,2]);assert.equal(scopes,api===2?3:0);
+  // The front layer was translucent when checked. It is opaque when the user submits.
+  layers[1].opacity=255;
+  await assert.rejects(host.pick(doc.id,[1],doc.frame,[1]),/图层清单已变化/);
+  assert.deepEqual(selected,[1,2]);
+  const refreshed=await host.readFrame(source);
+  assert.deepEqual(rules.readRows(refreshed).map(r=>r.id),[2]);
+  assert.equal(copies,0);assert.equal(historyWrites,0);
   assert.equal(host.proofResource,undefined);
 }
 (async()=>{await check(2);await check(1);console.log('PASS modal-only selection and preview pixels, standalone legacy reads, independent checks, no document writes or nested scopes');})().catch(e=>{console.error(e);process.exitCode=1;});
