@@ -2,6 +2,16 @@
 
 用于 Adobe Photoshop 的图层整理工具。按选框筛选图层，建组后快速定位，并对选中图层批量命名。
 
+## v0.18.1 交互优化验收版 · Photoshop 2022 及以上
+
+[下载小葵花插件 v0.18.1（.ccx）](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/raw/refs/heads/main/packages/XiaoKuiHua-v0.18.1-PS2022plus.ccx) · [本版源码和回归测试](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/tree/design-v0.18.1)
+
+双击 CCX，在 Creative Cloud 中选择本地安装。打开 Photoshop 的「增效工具 → 小葵花插件」。
+
+双击名称可在原行改名，长按名称约 300 毫秒可拖入同画板的其他文件夹。复杂样式的近似预览旁可点「原样预览」，让 Photoshop 使用临时副本核对。渐变映射页会显示实际参考图缩略图、色带和创建的调整层名称。
+
+安装包已解包复核，并通过模拟宿主的框选、拖拽、改名及渐变映射回归测试。Windows Creative Cloud 安装与 Photoshop 实机视觉验收待完成。
+
 ## v0.18.0 渐变映射测试版 · Windows Photoshop 2022 及以上
 
 [下载 v0.18.0 Windows 测试包](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/raw/refs/heads/main/packages/Photoshop-Layer-Organizer-v0.18.0-PS2022plus-Windows.zip)
