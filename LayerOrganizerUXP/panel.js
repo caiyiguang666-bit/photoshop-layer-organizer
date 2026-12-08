@@ -704,7 +704,7 @@ module.exports=function mount(host){
         controls.lock=lock;lock.setAttribute('aria-disabled',String(!!(busy||r.inherited||(r.selfLocked&&!r.fullyLocked))));row.appendChild(lock);
         if(controls.box){controls.tally=make('span','scope-count');row.appendChild(controls.tally);paintGroup(r.id);}
       }
-      const mark=r.inherited?'上级已锁定':r.locked?'已锁定':r.visibility==='review'?'遮挡待核对':r.pending?'待核对':r.clipped?'剪切蒙版':r.transparencyLocked?'透明像素锁定':'';
+      const mark=r.inherited?'上级已锁定':r.locked?'已锁定':r.pending?'待核对':r.clipped?'剪切蒙版':r.transparencyLocked?'透明像素锁定':'';
       if(r.transparencyLocked){
         const badge=icon('lock-transparency');badge.className='type-icon';badge.setAttribute('title','仅锁定透明像素');row.appendChild(badge);
       }
@@ -718,6 +718,10 @@ module.exports=function mount(host){
           const control=nodes.get(id).lock;if(control)control.focus();
         }));
       }else if(mark)row.appendChild(make('span','mark',mark));
+      else if(r.visibility==='unverified'){
+        const badge=make('span','mark','遮挡未确认');
+        badge.setAttribute('title','已按选区命中，可通过复选框调整。当前无法核实遮挡。');row.appendChild(badge);
+      }
       else if(!r.group&&Number.isFinite(r.opacity)&&r.opacity<255)row.appendChild(make('span','mark',Math.round(100*r.opacity/255)+'%'));
       parent.appendChild(row);if(r.group)parent.appendChild(containers.get(r.id));
     }

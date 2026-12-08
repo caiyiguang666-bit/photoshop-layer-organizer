@@ -41,10 +41,10 @@ async function select(rows,imaging=pixels(),frame=b()){
   assert.deepEqual((await select([eye,row(4,{parents:[3]}),row(5,{opacity:0}),row(6,{clipped:true}),
     row(7,{visible:false}),under])).auto,[2]);
   const legacy=await select([top,under],{});
-  assert.deepEqual(legacy.auto,[1]);assert.equal(legacy.listed[1].visibility,'review');
-  assert.deepEqual(range(legacy.listed,new Set(),1,2),[]);
+  assert.deepEqual(legacy.auto,[1,2]);assert.equal(legacy.listed[1].visibility,'unverified');
+  assert.deepEqual(range(legacy.listed,new Set(),1,2).map(r=>r.id),[1,2]);
   const mask={...b(),weights:new Map([['0,0,8,6',42]]),alphaAt:x=>x<7?255:0};
   assert.deepEqual((await select([top,under],pixels({1:x=>x<7?255:0}),mask)).auto,[1]);
   const locked=row(1,{selfLocked:true});assert.deepEqual((await select([locked,under])).auto,[]);
-  console.log('PASS hidden eyes, parents and clipping bases, locked and out-of-frame blockers, combined occlusion, alpha holes, partial exposure, translucency, layer and selection masks, legacy manual review');
+  console.log('PASS hidden eyes, parents and clipping bases, locked and out-of-frame blockers, combined occlusion, alpha holes, partial exposure, translucency, layer and selection masks, legacy geometric fallback');
 })().catch(e=>{console.error(e);process.exitCode=1;});

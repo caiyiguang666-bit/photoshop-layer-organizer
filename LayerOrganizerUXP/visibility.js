@@ -79,16 +79,16 @@ async function classify(item,parts,above,source,read,ctx){
   }
   if(!blockers.length&&!item.masked&&item.trustBounds&&
      !source.frame.alphaAt&&parts.length===1&&contains(parts[0],item.box))return 'visible';
-  if(!read.available||read.work<=0)return 'review';
+  if(!read.available||read.work<=0)return 'unverified';
   const sections=tiles(parts);
-  if(!sections)return 'review';
+  if(!sections)return 'unverified';
   let uncertain=false,fullyCovered=true;
   for(const tile of sections){
     if(ctx&&ctx.isCancelled)throw Error('已取消读取画布框选。');
     const regions=parts.map(p=>rules.intersection(p,tile)).filter(Boolean);
     const points=[];
     read.work-=regions.reduce((sum,b)=>sum+Math.ceil(b.right-b.left)*Math.ceil(b.bottom-b.top),0);
-    if(read.work<0)return 'review';
+    if(read.work<0)return 'unverified';
     for(const region of regions){
       for(let y=Math.floor(region.top);y<Math.ceil(region.bottom);y++)for(let x=Math.floor(region.left);x<Math.ceil(region.right);x++){
         if(!source.frame.alphaAt||source.frame.alphaAt(x+.5,y+.5)>0)points.push([x,y]);
@@ -99,7 +99,7 @@ async function classify(item,parts,above,source,read,ctx){
     for(const {other,complex,outer} of blockers){
       if(!intersects(other.box,tile))continue;
       read.work-=points.length;
-      if(read.work<0)return 'review';
+      if(read.work<0)return 'unverified';
       const opacity=complex?null:await samples({...other,chain:outer},tile,read);
       for(let i=0;i<points.length;i++){
         if(cover[i]===2)continue;
@@ -117,11 +117,11 @@ async function classify(item,parts,above,source,read,ctx){
     for(let i=0;i<points.length;i++){
       if(cover[i]===2)continue;
       const [x,y]=points[i],a=own(x,y);
-      if(a>0&&cover[i]===0&&!item.uncertainInk)return 'visible';
+      if(a>0&&cover[i]===0&&item.inkProvesVisible)return 'visible';
       if(a!==0||item.uncertainInk)uncertain=true;
     }
   }
-  return fullyCovered?'covered':uncertain?'review':'hidden';
+  return fullyCovered?'covered':uncertain?'unverified':'hidden';
 }
 async function inspect(source,imaging,ctx){
   const result=new Map();if(!source.frame)return result;
@@ -136,7 +136,10 @@ async function inspect(source,imaging,ctx){
     if(!rules.area(box))continue;
     const masked=chain.some(a=>a.userMask&&a.userMaskEnabled!==false||a.vectorMask&&a.vectorMaskEnabled!==false);
     const trustBounds=r.kind!==2&&chain.every(a=>!a.clipped&&!a.filterMask&&!a.advancedBlend&&['normal','passThrough',undefined].includes(a.blend));
-    const item={r,chain,box,masked,trustBounds,board:r.parents.find(id=>by.get(id).artboard),
+    // Raw ink can prove exposure through an ordinary layer style. Missing raw ink
+    // cannot rule out the style itself (for example a stroke on a zero-fill layer).
+    const inkProvesVisible=trustBounds&&chain.every(a=>a.fillOpacity!==0);
+    const item={r,chain,box,masked,trustBounds,inkProvesVisible,board:r.parents.find(id=>by.get(id).artboard),
       uncertainInk:chain.some(advanced)||r.kind===2};
     const hit=hits.get(r.id);
     if(hit){

@@ -100,7 +100,9 @@ function readRows(snapshot, coverage=coversParts) {
     if (hidden.has(row.id)||visibility==='hidden')continue;
     const parts=visibleParts(row,base?intersection(raw,base.bounds):raw);
     const effective=parts.reduce(combine,null);
-    const pending=visibility==='review'||!!(row.clipped && !area(raw) && base && coverage(snapshot.frame,visibleParts(row,base.bounds)));
+    // Occlusion checks can veto a geometric hit only when the pixels prove it.
+    // A clipping layer without usable geometry still needs an explicit selection.
+    const pending=!!(row.clipped && !area(raw) && base && coverage(snapshot.frame,visibleParts(row,base.bounds)));
     const hit=!row.artboard && coverage(snapshot.frame,parts);
     if (!hit && !pending && !ancestors.has(row.id)) continue;
     for (const id of row.parents) ancestors.add(id);

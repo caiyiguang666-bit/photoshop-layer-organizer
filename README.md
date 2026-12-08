@@ -2,13 +2,13 @@
 
 用于 Adobe Photoshop 的图层整理工具。按选框筛选图层，建组后快速定位，并对选中图层批量命名。
 
-## v0.17.6 框选可见图层 · Windows Photoshop 2022 及以上
+## v0.17.7 框选漏选修正 · Windows Photoshop 2022 及以上验收版
 
-沿用 v0.17.5 的面板规格。框选先排除隐藏图层和隐藏组的子层，再检查选区内是否还有露出的像素。完全遮住的普通图层会移出名单。半透明遮挡或透明洞仍可露出下层。宿主缺少可读像素或复杂混合无法判定时，界面显示「遮挡待核对」，仅在手动勾选后加入操作。清洁检查仍扫描整份文档。
+框选会排除关闭可见性的图层、隐藏组的子层和已确认被完全遮挡的资源。宿主无法读取像素或无法确认遮挡时，保留达到选区覆盖条件的图层，并显示「遮挡未确认」。可通过复选框调整名单。
 
-[下载 v0.17.6 Windows 验收包](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/raw/design-v0.17.6/packages/Photoshop-Layer-Organizer-v0.17.6-PS2022plus-Windows.zip) · [交互稿核对表](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/blob/design-v0.17.5/docs/design-review-v0.17.5.md)
+[下载 v0.17.7 Windows 验收包](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/raw/design-v0.17.7/packages/Photoshop-Layer-Organizer-v0.17.7-PS2022plus-Windows.zip) · [交互稿核对表](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/blob/design-v0.17.5/docs/design-review-v0.17.5.md)
 
-安装后应显示 `INSTALLED 0.17.6`。遮挡与复选逻辑已用模拟 Photoshop 数据验证，原 PSD 的 Photoshop 实机结果待核对。
+完整解压后运行 `Install-Windows.cmd`，看到 `INSTALLED 0.17.7` 后重启 Photoshop。模拟双画板「等级」区域的回归测试中，像素可读、接口缺失和读取报错三种条件下均勾选了 7/7 个正常资源。像素可读时，预览排除了关闭眼睛、完全被盖住和另一画板的对照层。Windows Photoshop 2023 的原 PSD 实机验收仍待完成。
 
 下面的安装说明和操作入口对应 v0.17.4 及更早版本。
 
