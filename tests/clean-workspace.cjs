@@ -37,6 +37,10 @@ function file(version,x,iptc=false){
   const body=Buffer.concat(parts);return Buffer.concat([head,u32(body.length),body,Buffer.from('LAYER-SECTIONS AND IMAGE DATA')]);
 }
 for(const v of [1,2]){
+  const lineage='<p:DocumentAncestors><rdf:Bag><rdf:li>sample</rdf:li></rdf:Bag></p:DocumentAncestors>';
+  const withLineage=file(v,xml.replace('</rdf:Description>',lineage+'</rdf:Description>'),true);
+  assert.equal(inspect(withLineage).rows.find(r=>r.id==='ancestors').reason,'');
+  assert.equal(inspect(cleanCopy(withLineage,['ancestors'])).xml,xml);
   const original=file(v,xml),origCopy=Buffer.from(original),read=inspect(original);
   assert.deepEqual(read.rows.map(r=>r.id),['history','creator','description','subject']);
   const copy=cleanCopy(original,['history','subject']),after=inspect(copy);

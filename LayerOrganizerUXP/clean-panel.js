@@ -46,7 +46,8 @@ module.exports=function cleanPanel(host,{el,make,button,show}){
   }
   const summary=()=>note(applied?'已应用更改 · 已重新检查':'已检查 · 尚未应用更改');
   function render(){
-    result.innerHTML='';show(scanButton,!section);show(el('clean-doc').parentElement,!!section,'flex');
+    result.innerHTML='';show(el('clean-footer'),!section);show(el('clean-doc').parentElement,!section,'flex');
+    scanButton.textContent=report?'重新检查':'检查当前文档';
     if(!section){
       let pair;
       for(const key of Object.keys(titles)){
@@ -73,11 +74,17 @@ module.exports=function cleanPanel(host,{el,make,button,show}){
     }
     if(section==='meta'){metadata();return;}
     if(section==='nested'){nested();return;}
+    if(section==='deleted'){
+      header('清理结果');
+      result.appendChild(make('div','clean-detail',el('clean-doc').textContent));
+      result.appendChild(make('div','clean-detail',drafts.deletion));
+      result.appendChild(action('重新检查',()=>run(scan)));return;
+    }
     const k=section,list=report[k],unit=units[k];header(titles[k]+'复核');
     const chosen=drafts[k]||(drafts[k]=new Set(list.map(r=>r.id))),count=make('div','group-summary');result.appendChild(count);
     const apply=action('',()=>run(async valid=>{
       const n=await host.removeClean(id,k,Array.from(chosen),report.stamp);
-      if(!valid())return;await scan(valid);if(valid()){applied=true;note('已删除 '+n+' '+unit+'，已重新检查。');}
+      if(!valid())return;await scan(valid);if(valid()){applied=true;drafts.deletion='已删除'+titles[k]+' '+n+' '+unit;section='deleted';render();note('已重新检查当前文档。');}
     },true),'danger');
     function update(){count.textContent='已选 '+chosen.size+' / '+list.length;apply.textContent='删除 '+chosen.size+' '+unit;apply.disabled=!chosen.size;}
     for(const r of list)toggle(result,r.path,chosen.has(r.id),on=>{on?chosen.add(r.id):chosen.delete(r.id);update();});
@@ -116,6 +123,8 @@ module.exports=function cleanPanel(host,{el,make,button,show}){
     result.appendChild(make('div','clean-detail','拟移除：'+outer.name));
     result.appendChild(make('div','clean-detail','保留：'+inner.name+' 与全部子层'));
     if(!passed){
+      try{tools.inspectNested(report.snapshot,outer.id);}
+      catch(error){result.appendChild(make('div','clean-warning',error.message));return;}
       result.appendChild(action('在临时副本中核对',()=>run(async valid=>{
         note('正在核对子层、依赖与画布…');await host.trialNested(id,outer.id,report.stamp);
         if(valid()){verified.clear();verified.add(outer.id);note('核对通过，请确认保留路径。');render();}
@@ -140,7 +149,11 @@ module.exports=function cleanPanel(host,{el,make,button,show}){
     if(!review.rows.length){result.appendChild(make('div','clean-detail','未发现可清除字段'));return;}
     const list=make('div','clean-detail'),save=action('另存清理副本',()=>run(async valid=>{
       const r=await host.saveMetadata(id,review,Array.from(chosen));if(r&&valid()){
-        note('已保存 '+r.name+' · 原件 '+r.original+' 字节 · 副本 '+r.copy+' 字节 · 减少 '+(r.original-r.copy)+' 字节');
+        section='saved';result.innerHTML='';header('清理副本已保存');
+        for(const [name,size] of [[review.file.name,r.original],[r.name,r.copy]]){
+          result.appendChild(make('div','clean-detail',name+'　'+size+' 字节'));
+        }
+        note('实际减少 '+(r.original-r.copy)+' 字节');
       }
     }),'primary');
     function update(){list.textContent=chosen.size?'将清除：'+review.rows.filter(r=>chosen.has(r.id)).map(r=>r.name).join('、'):'已选 0 项';save.disabled=!chosen.size;}

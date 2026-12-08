@@ -1,6 +1,7 @@
 // PSD and PSB share the image resources layout. Edit only verified UTF-8 XMP field spans.
 // Everything outside those spans and the two dependent length words is copied verbatim.
 const definitions=[
+  ['ancestors','文档来源记录','http://ns.adobe.com/photoshop/1.0/','DocumentAncestors'],
   ['history','编辑日志','http://ns.adobe.com/photoshop/1.0/','History'],
   ['creator','作者','http://purl.org/dc/elements/1.1/','creator'],
   ['description','说明','http://purl.org/dc/elements/1.1/','description'],
@@ -74,7 +75,7 @@ function inspect(buf){
   const {fields,known}=xmlFields(xml),signed=info.credential||/c2pa|contentcredentials|contentauthenticity|dcterms:provenance/i.test(xml);
   const rows=definitions.filter(d=>known.has(d[0])).map(d=>{
     const spans=fields.filter(f=>f.id===d[0]);
-    const reason=signed?'保留内容凭证，文件仅可检查':info.iptc&&d[0]!=='history'?'含 IPTC 镜像，无法单独清除':spans.length!==1||!spans[0].valid?'字段含限定信息或重复，仅可检查':'';
+    const reason=signed?'保留内容凭证，文件仅可检查':info.iptc&&!['history','ancestors'].includes(d[0])?'含 IPTC 镜像，无法单独清除':spans.length!==1||!spans[0].valid?'字段含限定信息或重复，仅可检查':'';
     return {id:d[0],name:d[1],reason,span:spans[0]};
   });
   return {info,xml,rows};

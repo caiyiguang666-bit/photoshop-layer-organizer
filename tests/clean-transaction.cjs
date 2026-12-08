@@ -29,7 +29,8 @@ function mock(){
   const native={app:{get activeDocument(){return active;},documents:all},constants:{ElementPlacement:{PLACEBEFORE:'before'}},
     core:{executeAsModal:async fn=>fn({hostControl:{async suspendHistory(){saved=clone(active.tree);return 9;},async resumeHistory(k,ok){if(ok)history++;else active.tree=saved;}}})},
     action:{batchPlay:async cmds=>cmds.map(c=>{
-      if(c._obj==='multiGet')return {list:getRows()};
+      if(c._obj==='multiGet')return {list:getRows().map(r=>r.layerID===6?{...r,bounds:undefined,boundsNoMask:undefined,boundsNoEffects:undefined}:r)};
+      if(c._obj==='get'&&c._target[0]._ref==='layer')return getRows().find(r=>r.layerID===c._target[0]._id);
       if(c._obj==='get')return {hasBackgroundLayer:false,targetLayersIDs:[]};
       if(c._obj==='delete'){const r=active.find(c._target[0]._id);
         assert(!r.item.kids||r.item.kids.length===0,'outer may be removed only after promoting its child');

@@ -51,6 +51,8 @@ def build(output_dir):
     expected.update(f"icons/{name}.png" for name in icons)
     expected.update(f"icons/{name}-{skin}.png" for name in ('box-empty','box-check','box-partial','layers','clean')
                     for skin in ('ice','amber','mist'))
+    expected.update({"Styles/fonts.css", "Styles/theme.css", "Fonts/Reference-Regular.woff",
+                     "Fonts/Reference-Bold.woff", "Fonts/LICENSE.txt", "icons/check-disabled.png", "icons/clip.png"})
     if set(files) != expected:
         raise ValueError("安装文件列表不完整。")
 

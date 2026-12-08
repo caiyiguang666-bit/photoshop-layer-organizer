@@ -1,27 +1,30 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>小葵花插件</title><link rel="stylesheet" href="styles.css"></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>小葵花插件</title><link rel="stylesheet" href="Styles/theme.css"><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="Styles/fonts.css"></head>
 <body><div id="panel" data-api-version="2">
 <div class="header"><strong>小葵花插件</strong></div>
 <div id="tabs" role="tablist"><div class="command-cell"><button id="organize-tab" aria-label="整理图层" title="整理图层" role="tab" aria-selected="true"></button><div class="command-face"><img alt="" src="icons/layers.png"><span id="organize-tab-label">整理图层</span></div></div><div class="command-cell"><button id="clean-tab" aria-label="清洁" title="清洁" role="tab" aria-selected="false"></button><div class="command-face"><img alt="" src="icons/clean.png"><span id="clean-tab-label">清洁</span></div></div></div>
-<div id="workspace"><div id="filename"></div><div id="preview-area">
+<div id="workspace"><div id="preview-area">
 
 <div id="stage"><img id="resource" draggable="false" alt="勾选资源合成预览"><div id="focus-outline"></div><span id="focus-label"></span><span id="empty-preview" role="status">请先在画布上框选</span><div id="zoom-input" aria-hidden="true"><div id="zoom-track"></div></div></div>
-<div class="preview-bar"><div class="command-cell"><button id="fit" aria-label="适合" title="适合"></button><div class="command-face"><img alt="" src="icons/fit.png"><span id="fit-label"></span></div></div></div><button id="proof" style="display:none" title="在临时副本中核对原样式">核对原样式</button><div id="preview-state"></div><button id="retry" style="display:none">重新读取</button>
+<div class="preview-bar"><div class="command-cell"><button id="fit" aria-label="适合" title="适合"></button><div class="command-face"><img alt="" src="icons/fit.png"><span id="fit-label"></span></div></div></div><div id="preview-state"></div><button id="retry" style="display:none">重新读取</button>
 </div><div id="scroll"><div id="organize">
 <button id="blanks" class="wide"><span id="blank-count"></span><span>›</span></button>
-<div class="head-row"><span class="check-slot"><input type="checkbox" id="all" aria-label="全选"><img class="check-image" id="all-image" alt="" src="icons/box-empty.png"></span><button id="all-label" class="flat" aria-label="全选">已选 0 层</button><div id="row-tools" style="display:none"><button id="rename-one">改名</button><button id="move-one">移入文件夹</button></div></div>
-<div id="rows"></div>
+<div class="head-row"><span class="check-slot"><input type="checkbox" id="all" aria-label="全选"><img class="check-image" id="all-image" alt="" src="icons/box-empty.png"></span><button id="all-label" class="flat" aria-label="全选">全选</button><span id="count"></span></div>
+<div id="rows"></div><div id="drag-hint" role="status"></div>
 <div id="created"></div>
 </div>
 <div id="batch" style="display:none">
 <div class="subhead"><strong>批量命名</strong><span id="batch-count"></span></div>
-<label class="field">模板<input id="template" type="text" autocomplete="off" placeholder="输入前缀，如 yyyy-t" aria-autocomplete="list"></label>
-<div id="batch-options"></div>
-<label class="field">起始代号<input id="code" type="text" value="01"></label>
+<div class="actions mode-tabs"><button id="norm-mode" aria-pressed="true">规范命名</button><button id="free-mode" aria-pressed="false">自由命名</button></div>
+<div id="norm-fields"><label class="field">文件前缀<input id="prefix" type="text" value="ui"></label>
+<label class="field">资源类型<select id="name-type"></select></label>
+</div><div class="field-pair"><label id="sep-field" class="field">分隔符<select id="separator"><option value="_">下划线 _</option><option value="-">短横线 -</option><option value=".">点号 .</option><option value="">无</option></select></label>
+<label id="free-fields" class="field" style="display:none">命名模板<input id="template" type="text" value="活动入口-{序号}"></label>
+<label class="field">起始序号<input id="code" type="text" value="01"></label></div>
 <div class="name-head"><b>原名称</b><b>新名称</b></div><div id="drafts"></div>
 </div></div>
 <div class="footer"><div id="status" role="status"></div><div id="main-actions" class="actions"><div class="command-cell"><button id="select-ps" aria-label="在 PS 中选中" title="在 PS 中选中"></button><div class="command-face"><img alt="" src="icons/locate.png"><span id="select-ps-label">定位</span></div></div><div class="command-cell"><button id="rename-many" aria-label="批量命名" title="批量命名"></button><div class="command-face"><img alt="" src="icons/rename.png"><span id="rename-many-label">批量命名</span></div></div><div class="command-cell"><button id="create" aria-label="创建分组" title="创建分组"></button><div class="command-face"><img alt="" src="icons/group-add.png"><span id="create-label">打组</span></div></div></div><div id="batch-actions" class="actions" style="display:none"><button id="cancel-batch">取消</button><button id="apply" class="primary">应用命名</button></div></div>
-</div><div id="clean-page" style="display:none"><div id="clean-scroll"><div class="clean-head"><strong>当前文档</strong><span id="clean-doc"></span></div><div id="clean-result"></div><button id="scan-clean" class="wide">检查当前文档</button><div id="clean-status" role="status"></div></div></div>
+</div><div id="clean-page" style="display:none"><div id="clean-scroll"><div class="clean-head"><strong>当前文档</strong><span id="clean-doc"></span></div><div id="clean-result"></div><div id="clean-status" role="status"></div></div><div id="clean-footer" class="footer"><button id="scan-clean" class="wide">检查当前文档</button></div></div>
 <div id="inline-options" style="display:none"></div>
 <div id="veil" style="display:none"><div id="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
 <strong id="dialog-title"></strong><div id="dialog-info" class="muted"></div><div id="dialog-body"></div><div class="actions"><button id="cancel"></button><button id="confirm"></button></div>

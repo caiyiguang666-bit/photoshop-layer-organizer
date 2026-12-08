@@ -59,8 +59,8 @@ const host={current:async()=>active,marqueeStamp:async()=>active.marqueeStamp,re
 """
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH'), args=['--no-sandbox','--disable-dev-shm-usage','--use-gl=angle','--use-angle=swiftshader','--in-process-gpu'])
-    for width in (275,360):
-        page = browser.new_page(viewport={'width':width,'height':520})
+    for width in (275,320,360):
+        page = browser.new_page(viewport={'width':width,'height':604})
         errors=[]
         page.on('pageerror',lambda e: errors.append(str(e)))
         page.set_default_timeout(5000)
@@ -88,13 +88,13 @@ with sync_playwright() as pw:
         group_name=page.locator('#row-2 .layer-name')
         group_name.evaluate("e=>{e.click();e.click()}")
         page.locator('#inline-name').fill('活动界面')
-        page.locator('.save-name').click()
+        page.locator('#inline-name').press('Enter')
         page.wait_for_function("document.querySelector('#row-2 .layer-name').textContent==='活动界面'")
-        click(1); page.locator('#rename-one').click()
+        click(1); page.keyboard.press('F2')
         page.locator('#inline-name').fill('主标题')
         page.locator('#inline-name').press('Enter')
         page.wait_for_function("document.querySelector('#row-1 .layer-name').textContent==='主标题'")
-        click(1);page.locator('#move-one').click()
+        click(1);page.keyboard.press('Alt+m')
         page.locator('.destination').filter(has_text='活动界面').click()
         page.wait_for_function('window.moves?.length===1')
         page.locator('#row-1 .layer-name').scroll_into_view_if_needed()
@@ -153,9 +153,9 @@ with sync_playwright() as pw:
         assert palette.get_by_role('button',name='红色',exact=True).evaluate('e=>e.tagName')=='DIV'
         page.get_by_role('button',name='红色',exact=True).click()
         assert '红色' in page.locator('#dialog-body .group-summary').inner_text()
-        page.locator('#sync-color').check()
+        page.locator('#sync-step').click()
         assert page.get_by_role('button',name='PS 红色',exact=True).evaluate('e=>getComputedStyle(e).backgroundColor')==colors[1]
-        page.locator('#sync-color').uncheck()
+        page.get_by_role('button',name='返回文件夹色标').click()
         page.locator('#confirm').click();page.wait_for_selector('#veil',state='hidden')
         assert swatch.evaluate('e=>getComputedStyle(e).backgroundColor')==colors[1]
         swatch.click();page.locator('#custom-color').fill('#249BCF');page.locator('#confirm').click()

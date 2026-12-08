@@ -1,0 +1,29 @@
+:root {
+  --xkh-panel: #202223;
+  --xkh-control: #2C2F2F;
+  --xkh-raised: #323535;
+  --xkh-canvas: #717373;
+  --xkh-text: #F0F2F1;
+  --xkh-secondary: #BDC3C0;
+  --xkh-muted: #A4AAA7;
+  --xkh-line: #444947;
+  --xkh-edge: #5C625F;
+  --xkh-mint: #94EBBA;
+  --xkh-mint-ink: #14271B;
+  --xkh-selected: #2D3A32;
+  --xkh-hover: #363C38;
+  --xkh-disabled: #686E6B;
+  --xkh-warning: #E9C486;
+  --xkh-danger: #E9A7A7;
+  --xkh-panel-width: 320px;
+  --xkh-panel-height: 604px;
+  --xkh-gutter: 10px;
+  --xkh-row: 33px;
+  --xkh-icon: 18px;
+  --xkh-hit-area: 28px;
+  --xkh-indent: 18px;
+  --xkh-field: 34px;
+  --xkh-control-radius: 5px;
+  --xkh-focus-border: 1px;
+  --xkh-drop-border: 2px;
+}

@@ -60,6 +60,6 @@ async function check(api){
   assert.equal(pixelReads,1);assert.equal(maskReads,1);assert(selectionReads>=2);
   assert.equal(await host.pick(doc.id,[1,2],doc.frame,[]),2);
   assert.deepEqual(selected,[1,2]);assert.equal(scopes,api===2?3:0);
-  if(api===2){await assert.rejects(host.proofResource(doc,focus,()=>true),/manual proof sentinel/);assert.equal(copies,1);}
+  assert.equal(host.proofResource,undefined);
 }
 (async()=>{await check(2);await check(1);console.log('PASS modal-only selection and preview pixels, standalone legacy reads, independent checks, no document writes or nested scopes');})().catch(e=>{console.error(e);process.exitCode=1;});

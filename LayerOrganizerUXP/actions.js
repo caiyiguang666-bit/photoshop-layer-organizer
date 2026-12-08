@@ -70,6 +70,26 @@ function createActionHost(ps, helpers, apiVersion) {
       const f=v.fileReference;return (typeof f==='string'?f:f&&f._path)||null;
     }catch(_){return null;}
   }
+  async function completeBounds(list, docId) {
+    // Some hosts omit geometry from multiGet even though the layer's own descriptor has it.
+    const missing=list.filter(d=>d.layerSection?._value==='layerSectionContent'&&Number.isInteger(d.layerID)&&
+      (d.layerKind==null||d.layerKind===1&&![d.bounds,d.boundsNoEffects,d.boundsNoMask].some(b=>bounds(b))));
+    for(let i=0;i<missing.length;i+=32){
+      const chunk=missing.slice(i,i+32);
+      let full;
+      try{
+        full=await action.batchPlay(chunk.map(d=>({_obj:'get',_target:[layerRef(d.layerID),docRef(docId)],
+          _options:{dialogOptions:'dontDisplay'}})),{continueOnError:true});
+      }catch(_){continue;}
+      chunk.forEach((d,j)=>{
+        const layer=full[j];
+        if(!layer||layer.layerID!==d.layerID||layer._obj==='error')return;
+        for(const k of ['layerKind','bounds','boundsNoEffects','boundsNoMask']){
+          if(layer[k]!=null)d[k]=layer[k];
+        }
+      });
+    }
+  }
   async function snapshot(doc,owner=doc.id) {
     await checkDoc(owner);
     const target = docRef(doc.id);
@@ -81,6 +101,8 @@ function createActionHost(ps, helpers, apiVersion) {
     ]);
     await checkDoc(owner);
     if (!Array.isArray(all.list) || !Array.isArray(selected.targetLayersIDs)) throw new Error('无法读取 Photoshop 图层列表。');
+    await completeBounds(all.list,doc.id);
+    await checkDoc(owner);
     const root = {parent:null,layers:[],hidden:false,locked:false,unsafe:false,path:[],parents:[]};
     const containers = [root], stack = [root], rows = [];
     for (const d of all.list.slice().reverse()) {

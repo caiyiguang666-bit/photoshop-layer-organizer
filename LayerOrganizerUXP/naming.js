@@ -68,4 +68,22 @@ function suggestions(input, all=false) {
   return options.map(([type,label])=>({prefix,separator,type,label,stem:prefix+separator+type}));
 }
 
-module.exports = {standardNames,suggestions};
+function batchNames(count, fields) {
+  const code = fields.code.trim();
+  if (!/^\d+$/.test(code) || !Number.isSafeInteger(Number(code) + count - 1)) {
+    throw Error('请输入有效的起始序号。');
+  }
+  let template = fields.template.trim();
+  if (fields.mode === 'standard') {
+    const prefix = fields.prefix.trim();
+    if (!validPrefix.test(prefix)) throw Error('请填写文件前缀，如 ui。');
+    if (!resourceTypes.some(([id]) => id === fields.type) || !['_', '-', '.', ''].includes(fields.separator)) {
+      throw Error('请选择资源类型和分隔符。');
+    }
+    template = [prefix, fields.type, '{序号}'].join(fields.separator);
+  }
+  if (!template) throw Error('请输入命名模板。');
+  return Array.from({length: count}, (_, i) =>
+    template.split('{序号}').join(String(Number(code) + i).padStart(code.length, '0')));
+}
+module.exports = {standardNames, suggestions, batchNames, resourceTypes};
