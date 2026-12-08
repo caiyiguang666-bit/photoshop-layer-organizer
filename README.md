@@ -2,11 +2,13 @@
 
 用于 Adobe Photoshop 的图层整理工具。按选框筛选图层，建组后快速定位，并对选中图层批量命名。
 
-## v0.17.5 交互验收版 · Windows Photoshop 2022 及以上
+## v0.17.6 框选可见图层 · Windows Photoshop 2022 及以上
 
-此包按 45 屏交互交付稿更新了整理与清洁面板。安装后应显示 `INSTALLED 0.17.5`。图层事件、清洁回归和安装内容已经校验，Photoshop 实机截图与叠图仍待验收。
+沿用 v0.17.5 的面板规格。框选先排除隐藏图层和隐藏组的子层，再检查选区内是否还有露出的像素。完全遮住的普通图层会移出名单。半透明遮挡或透明洞仍可露出下层。宿主缺少可读像素或复杂混合无法判定时，界面显示「遮挡待核对」，仅在手动勾选后加入操作。清洁检查仍扫描整份文档。
 
-[下载 v0.17.5 Windows 验收包](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/raw/design-v0.17.5/packages/Photoshop-Layer-Organizer-v0.17.5-PS2022plus-Windows.zip) · [逐屏核对和实机验收缺口](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/blob/design-v0.17.5/docs/design-review-v0.17.5.md)
+[下载 v0.17.6 Windows 验收包](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/raw/design-v0.17.6/packages/Photoshop-Layer-Organizer-v0.17.6-PS2022plus-Windows.zip) · [交互稿核对表](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/blob/design-v0.17.5/docs/design-review-v0.17.5.md)
+
+安装后应显示 `INSTALLED 0.17.6`。遮挡与复选逻辑已用模拟 Photoshop 数据验证，原 PSD 的 Photoshop 实机结果待核对。
 
 下面的安装说明和操作入口对应 v0.17.4 及更早版本。
 
