@@ -2,11 +2,11 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><title>小葵花插件</title><link rel="stylesheet" href="Styles/theme.css"><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="Styles/fonts.css"></head>
 <body><div id="panel" data-api-version="2">
 <div class="header"><strong>小葵花插件</strong></div>
-<div id="tabs" role="tablist"><div class="command-cell"><button id="organize-tab" aria-label="整理图层" title="整理图层" role="tab" aria-selected="true"></button><div class="command-face"><img alt="" src="icons/layers.png"><span id="organize-tab-label">整理图层</span></div></div><div class="command-cell"><button id="clean-tab" aria-label="清洁" title="清洁" role="tab" aria-selected="false"></button><div class="command-face"><img alt="" src="icons/clean.png"><span id="clean-tab-label">清洁</span></div></div></div>
+<div id="tabs" role="tablist"><div class="command-cell"><button id="organize-tab" aria-label="整理图层" title="整理图层" role="tab" aria-selected="true"></button><div class="command-face"><img alt="" src="icons/layers.png"><span id="organize-tab-label">整理图层</span></div></div><div class="command-cell"><button id="clean-tab" aria-label="清洁" title="清洁" role="tab" aria-selected="false"></button><div class="command-face"><img alt="" src="icons/clean.png"><span id="clean-tab-label">清洁</span></div></div><div class="command-cell"><button id="gradient-tab" role="tab" aria-label="渐变映射" title="渐变映射" aria-selected="false"></button><div class="command-face"><img alt="" src="icons/gradient-map.png"><span>渐变映射</span></div></div></div>
 <div id="workspace"><div id="preview-area">
 
 <div id="stage"><img id="resource" draggable="false" alt="勾选资源合成预览"><div id="focus-outline"></div><span id="focus-label"></span><span id="empty-preview" role="status">请先在画布上框选</span><div id="zoom-input" aria-hidden="true"><div id="zoom-track"></div></div></div>
-<div class="preview-bar"><div class="command-cell"><button id="fit" aria-label="适合" title="适合"></button><div class="command-face"><img alt="" src="icons/fit.png"><span id="fit-label"></span></div></div></div><div id="preview-state"></div><button id="retry" style="display:none">重新读取</button>
+<div class="preview-bar"><div class="command-cell"><button id="fit" aria-label="适合" title="适合"></button><div class="command-face"><img alt="" src="icons/fit.png"><span id="fit-label"></span></div></div></div><div class="preview-info"><span id="preview-state"></span><button id="proof" class="flat" type="button" style="display:none" title="在 Photoshop 临时副本中核对勾选图层">原样预览</button></div><button id="retry" style="display:none">重新读取</button>
 </div><div id="scroll"><div id="organize">
 <button id="blanks" class="wide"><span id="blank-count"></span><span>›</span></button>
 <div class="head-row"><span class="check-slot"><input type="checkbox" id="all" aria-label="全选"><img class="check-image" id="all-image" alt="" src="icons/box-empty.png"></span><button id="all-label" class="flat" aria-label="全选">全选</button><span id="count"></span></div>
@@ -25,6 +25,16 @@
 </div></div>
 <div class="footer"><div id="status" role="status"></div><div id="main-actions" class="actions"><div class="command-cell"><button id="select-ps" aria-label="在 PS 中选中" title="在 PS 中选中"></button><div class="command-face"><img alt="" src="icons/locate.png"><span id="select-ps-label">定位</span></div></div><div class="command-cell"><button id="rename-many" aria-label="批量命名" title="批量命名"></button><div class="command-face"><img alt="" src="icons/rename.png"><span id="rename-many-label">批量命名</span></div></div><div class="command-cell"><button id="create" aria-label="创建分组" title="创建分组"></button><div class="command-face"><img alt="" src="icons/group-add.png"><span id="create-label">打组</span></div></div></div><div id="batch-actions" class="actions" style="display:none"><button id="cancel-batch">取消</button><button id="apply" class="primary">应用命名</button></div></div>
 </div><div id="clean-page" style="display:none"><div id="clean-scroll"><div class="clean-head"><strong>当前文档</strong><span id="clean-doc"></span></div><div id="clean-result"></div><div id="clean-status" role="status"></div></div><div id="clean-footer" class="footer"><button id="scan-clean" class="wide">检查当前文档</button></div></div>
+<div id="gradient-page" style="display:none">
+  <div id="gradient-content">
+    <div class="gradient-target-row"><strong>目标文档</strong><span id="gradient-target"></span></div>
+    <button id="gradient-drop" type="button"><img src="icons/layer-image.png" alt=""><strong>选择参考图</strong><span>PNG / JPG</span></button>
+    <div id="gradient-wait" style="display:none"><div class="drag-diagram"><span id="gradient-doc-tab"></span><strong>↓ 放到此处</strong></div><strong>拖到 PS 顶部标签栏空白处</strong></div>
+    <div id="gradient-result" style="display:none"><strong id="gradient-source"></strong><img id="gradient-thumb" alt="本次导入的参考图"><strong>生成的渐变</strong><div id="gradient-ramp"></div><div class="gradient-scale"><span>暗部</span><span>亮部</span></div><strong class="gradient-success">✓ 已创建调整层</strong><div id="gradient-layer"></div></div>
+    <div id="gradient-buttons"><button id="gradient-file" class="primary">本地导入</button><button id="gradient-arm">接收拖图</button></div>
+    <p id="gradient-status" role="status"></p>
+  </div>
+</div>
 <div id="inline-options" style="display:none"></div>
 <div id="veil" style="display:none"><div id="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
 <strong id="dialog-title"></strong><div id="dialog-info" class="muted"></div><div id="dialog-body"></div><div class="actions"><button id="cancel"></button><button id="confirm"></button></div>

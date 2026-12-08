@@ -23,7 +23,7 @@ function createPhotoshopHost(photoshop) {
       return actions.runCommand('核对画布选区',()=>actions.marqueeStamp(doc));
     }
   });
-  function readPreview(doc,subject,wanted){return enqueue(()=>{
+  function readPreview(doc,subject,wanted,exact=false){return enqueue(()=>{
     if(!wanted())return null;
     return actions.runCommand('读取图层预览',async ctx=>{
       const valid=()=>wanted()&&!(ctx&&ctx.isCancelled);
@@ -32,16 +32,22 @@ function createPhotoshopHost(photoshop) {
       if(Number.isInteger(doc.historyStateID)&&(await actions.historyState(doc.id)).id!==doc.historyStateID){
         const error=Error('文档已编辑，正在刷新预览。');error.code='STALE_PREVIEW';throw error;
       }
-      const result=await preview(doc,subject,valid);
+      const proof=exact?(rows,box,width,height,readPixels)=>require('./native-proof.js')(
+        photoshop,actions,storage,ctx,doc,rows,box,width,height,readPixels,valid):null;
+      const result=await preview(doc,subject,valid,proof,exact);
       return await current()?result:null;
     });
   });}
-  host.focusResource=(doc,subject,wanted)=>readPreview(doc,subject,wanted);
+  host.focusResource=readPreview;
   const meta=()=>require('./metadata.js').adapter(storage,actions.documentPath,async id=>{
     const doc=await actions.current();if(!doc||doc.id!==id)throw Error('当前文档已切换。');return doc;
   });
   host.inspectMetadata=id=>enqueue(()=>meta().examine(id));
   host.saveMetadata=(id,review,ids)=>enqueue(()=>meta().save(id,review,ids));
+  const gradient=require('./gradient-host.js')(photoshop,storage,imaging);
+  host.gradientContext=gradient.context;
+  host.gradientPick=gradient.pick;
+  host.gradientGenerate=(id,source,valid)=>enqueue(()=>actions.runCommand('从参考图生成渐变映射',ctx=>gradient.generate(id,source,ctx,valid)));
   return host;
 }
 

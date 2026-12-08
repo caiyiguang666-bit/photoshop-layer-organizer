@@ -2,6 +2,24 @@
 
 用于 Adobe Photoshop 的图层整理工具。按选框筛选图层，建组后快速定位，并对选中图层批量命名。
 
+## v0.18.1 交互优化验收版 · Photoshop 2022 及以上
+
+[下载小葵花插件 v0.18.1（.ccx）](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/raw/refs/heads/main/packages/XiaoKuiHua-v0.18.1-PS2022plus.ccx) · [本版源码和回归测试](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/tree/design-v0.18.1)
+
+双击 CCX，在 Creative Cloud 中选择本地安装。打开 Photoshop 的「增效工具 → 小葵花插件」。
+
+双击名称可在原行改名，长按名称约 300 毫秒可拖入同画板的其他文件夹。复杂样式的近似预览旁可点「原样预览」，让 Photoshop 使用临时副本核对。渐变映射页会显示实际参考图缩略图、色带和创建的调整层名称。
+
+安装包已解包复核，并通过模拟宿主的框选、拖拽、改名及渐变映射回归测试。Windows Creative Cloud 安装与 Photoshop 实机视觉验收待完成。
+
+## v0.18.0 渐变映射测试版 · Windows Photoshop 2022 及以上
+
+[下载 v0.18.0 Windows 测试包](https://github.com/caiyiguang666-bit/photoshop-layer-organizer/raw/refs/heads/main/packages/Photoshop-Layer-Organizer-v0.18.0-PS2022plus-Windows.zip)
+
+完整解压后双击 `Install-Windows.cmd`。看到 `INSTALLED 0.18.0` 后，保存文档并重启 Photoshop。打开「增效工具 → 小葵花插件」，第三个页签是「渐变映射」。选择目标 PSD 后，可用「本地导入」选择 PNG 或 JPEG，生成可编辑的渐变映射调整层。
+
+如 Photoshop 系统信息已显示「小葵花插件 (已载入) 0.18.0.0」，本机已载入这个版本。下方保留先前的 v0.17.7 框选验收包。
+
 ## v0.17.7 框选漏选修正 · Windows Photoshop 2022 及以上验收版
 
 框选会排除关闭可见性的图层、隐藏组的子层和已确认被完全遮挡的资源。宿主无法读取像素或无法确认遮挡时，保留达到选区覆盖条件的图层，并显示「遮挡未确认」。可通过复选框调整名单。

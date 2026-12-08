@@ -82,28 +82,34 @@ async function classify(item,parts,above,source,read,ctx){
   if(!read.available||read.work<=0)return 'unverified';
   const sections=tiles(parts);
   if(!sections)return 'unverified';
+  // Tile-local offsets fit in 14 bits. Reuse both buffers across the footprint.
+  const points=new Uint16Array(side*side),cover=new Uint8Array(side*side);
   let uncertain=false,fullyCovered=true;
   for(const tile of sections){
     if(ctx&&ctx.isCancelled)throw Error('已取消读取画布框选。');
     const regions=parts.map(p=>rules.intersection(p,tile)).filter(Boolean);
-    const points=[];
+    let count=0;
+    cover.fill(0);
     read.work-=regions.reduce((sum,b)=>sum+Math.ceil(b.right-b.left)*Math.ceil(b.bottom-b.top),0);
     if(read.work<0)return 'unverified';
     for(const region of regions){
       for(let y=Math.floor(region.top);y<Math.ceil(region.bottom);y++)for(let x=Math.floor(region.left);x<Math.ceil(region.right);x++){
-        if(!source.frame.alphaAt||source.frame.alphaAt(x+.5,y+.5)>0)points.push([x,y]);
+        const offset=(y-tile.top)*side+x-tile.left;
+        if(!cover[offset]&&(!source.frame.alphaAt||source.frame.alphaAt(x+.5,y+.5)>0)){
+          points[count++]=offset;cover[offset]=1;
+        }
       }
     }
-    if(!points.length)continue;
-    const cover=new Uint8Array(points.length);let left=points.length;
+    if(!count)continue;
+    cover.fill(0,0,count);let left=count;
     for(const {other,complex,outer} of blockers){
       if(!intersects(other.box,tile))continue;
-      read.work-=points.length;
+      read.work-=count;
       if(read.work<0)return 'unverified';
       const opacity=complex?null:await samples({...other,chain:outer},tile,read);
-      for(let i=0;i<points.length;i++){
+      for(let i=0;i<count;i++){
         if(cover[i]===2)continue;
-        const [x,y]=points[i];
+        const offset=points[i],x=tile.left+offset%side,y=tile.top+Math.floor(offset/side);
         if(x+.5<other.box.left||x+.5>=other.box.right||y+.5<other.box.top||y+.5>=other.box.bottom)continue;
         const a=opacity?opacity(x,y):-1;
         if(a===255){cover[i]=2;left--;}
@@ -114,9 +120,9 @@ async function classify(item,parts,above,source,read,ctx){
     if(!left)continue;
     fullyCovered=false;
     const own=await samples(item,tile,read);
-    for(let i=0;i<points.length;i++){
+    for(let i=0;i<count;i++){
       if(cover[i]===2)continue;
-      const [x,y]=points[i],a=own(x,y);
+      const offset=points[i],x=tile.left+offset%side,y=tile.top+Math.floor(offset/side),a=own(x,y);
       if(a>0&&cover[i]===0&&item.inkProvesVisible)return 'visible';
       if(a!==0||item.uncertainInk)uncertain=true;
     }
